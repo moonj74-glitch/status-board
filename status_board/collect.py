@@ -13,6 +13,8 @@ import json
 import re
 from pathlib import Path
 
+from .usage import collect_usage as _collect_usage
+
 NOTE_PAT = re.compile(r"(notes|status|queue)", re.I)
 OPEN_PAT = re.compile(r"\b(open|todo|blocked|awaiting jason|needs jason|in progress)\b", re.I)
 
@@ -42,31 +44,7 @@ def collect_notes(roots: list) -> list[dict]:
 
 
 def collect_usage(usage_log) -> dict:
-    log = Path(usage_log)
-    month = _month()
-    by_prog: dict[str, dict] = {}
-    total = 0.0
-    calls = 0
-    if log.exists():
-        for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if not str(row.get("time", "")).startswith(month):
-                continue
-            p = row.get("program", "?")
-            b = by_prog.setdefault(p, {"calls": 0, "usd": 0.0})
-            b["calls"] += 1
-            c = float(row.get("cost_usd", 0) or 0)
-            b["usd"] = round(b["usd"] + c, 6)
-            total += c
-            calls += 1
-    return {"month": month, "calls": calls, "total_usd": round(total, 6),
-            "by_program": dict(sorted(by_prog.items()))}
+    return _collect_usage(usage_log, _month())
 
 
 def collect_rcc(db_path) -> dict:

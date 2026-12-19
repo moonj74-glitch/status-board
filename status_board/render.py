@@ -8,6 +8,10 @@ def _esc(s) -> str:
     return html.escape(str(s))
 
 
+def _money(value) -> str:
+    return f"${float(value):.10g}"
+
+
 def to_html(board: dict) -> str:
     e = _esc
     parts = [
@@ -29,11 +33,23 @@ def to_html(board: dict) -> str:
         parts.append("<p>No notes files found under the given roots.</p>")
     u = board.get("usage")
     if u:
-        parts.append(f"<h2>Agent API spend {e(u['month'])}</h2><p>{u['calls']} calls, ${u['total_usd']:.2f}</p>")
+        parts.append(f"<h2>Agent API spend {e(u['month'])}</h2>")
+        parts.append(f"<p>{u['calls']} accounted calls; numeric cap-charge subset <b>{e(_money(u['cap_charge_usd']))}</b>; "
+                     f"status <b>{e(u['status'])}</b>. {e(u['scope'])}.</p>")
+        parts.append(f"<p>Reported actual: {e(_money(u['actual_usd']))} ({e(u['actual_spend_status'])}); "
+                     f"estimated basis (not additive): {e(_money(u['estimated_usd']))}. "
+                     f"Unknown cap/actual entries: {u['unknown_cap_entries']}/{u['unknown_actual_entries']}; "
+                     f"missing estimates: {u['missing_estimate_entries']}; prior unresolved: "
+                     f"{u['prior_unresolved_entries']} ({e(_money(u['prior_unresolved_cap_charge_usd']))} numeric reserve).</p>")
+        if (u["unknown_cap_entries"] or u["unknown_actual_entries"]
+                or u["prior_unknown_cap_entries"] or u["prior_unknown_actual_entries"]):
+            parts.append("<p><b>DO NOT KNOW:</b> unknown costs are not zero and are not included as zero in the numeric subsets.</p>")
         if u["by_program"]:
-            parts.append("<table><tr><th>program</th><th>calls</th><th>usd</th></tr>")
+            parts.append("<table><tr><th>program</th><th>calls</th><th>cap subset</th><th>reported actual</th><th>estimated</th><th>status</th></tr>")
             for p, b in u["by_program"].items():
-                parts.append(f"<tr><td>{e(p)}</td><td>{b['calls']}</td><td>${b['usd']:.2f}</td></tr>")
+                parts.append(f"<tr><td>{e(p)}</td><td>{b['calls']}</td><td>{e(_money(b['cap_charge_usd']))}</td>"
+                             f"<td>{e(_money(b['actual_usd']))}</td><td>{e(_money(b['estimated_usd']))}</td>"
+                             f"<td>{e(b['status'])}</td></tr>")
             parts.append("</table>")
     r = board.get("recordings")
     if r and r.get("available"):
