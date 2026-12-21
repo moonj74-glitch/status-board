@@ -20,11 +20,12 @@ def _log(tmp_path, rows):
     return log
 
 
-def _row(cost=0.20, cap=0.30, prog="shotlist-maker", iid="e1", est=None):
+def _row(cost=0.20, cap=0.30, prog="shotlist-maker", iid="e1", est=None, **kw):
     r = {"time": NOW, "program": prog, "event": "call_done", "intent_id": iid,
          "cost_usd": cost, "cap_charge_usd": cap, "cost_status": "actual__price_known"}
     if est is not None:
         r["estimated_cost_usd"] = est
+    r.update(kw)
     return r
 
 
@@ -202,3 +203,40 @@ def test_no_writes_no_lock_bytes_invariant(tmp_path):
     assert before == after
     assert not (tmp_path / "usage.jsonl.lock").exists()
     assert r["counted_month_usd"] == 0.30 + 0.50
+
+
+def test_compact_date_log_row_is_refused_not_coerced(tmp_path):
+    # "20261221" parses as a date in lenient ISO readers; the strict contract refuses it
+    log = _log(tmp_path, [_row(time="20261221", iid="c1", cost=1.0)])
+    r = collect_usage(log, month=MONTH)
+    assert r["unreadable_entries"] == 1
+    assert r["counted_month_usd"] is None
+    assert r["status"] == "RECONCILIATION_REQUIRED"
+
+
+def test_numeric_date_log_row_is_refused_not_coerced(tmp_path):
+    log = _log(tmp_path, [_row(time=1766300000, iid="c2", cost=1.0)])
+    r = collect_usage(log, month=MONTH)
+    assert r["unreadable_entries"] == 1
+    assert r["counted_month_usd"] is None
+
+
+def test_compact_date_reserve_is_refused_not_coerced(tmp_path):
+    _res(tmp_path, {"r1": _rentry(0.70, time="20261221")})
+    r = collect_usage(_log(tmp_path, [_row()]), month=MONTH)
+    assert r["reserved_usd"] is None
+    assert r["reservations_status"] == "DO_NOT_KNOW"
+    assert r["counted_month_usd"] is None
+
+
+def test_numeric_date_reserve_is_refused(tmp_path):
+    _res(tmp_path, {"r1": _rentry(0.70, time=1766300000)})
+    r = collect_usage(_log(tmp_path, [_row()]), month=MONTH)
+    assert r["reserved_usd"] is None and r["counted_month_usd"] is None
+
+
+def test_valid_iso_with_timezone_still_counts(tmp_path):
+    _res(tmp_path, {"r1": _rentry(0.70, time=f"{MONTH}-15T10:00:00+05:00")})
+    r = collect_usage(_log(tmp_path, [_row(time=f"{MONTH}-15T09:00:00Z")]), month=MONTH)
+    assert r["counted_month_usd"] == 0.30 + 0.70
+    assert r["status"] == "RECONCILIATION_REQUIRED" or r["reservations_status"] == "in_progress"
