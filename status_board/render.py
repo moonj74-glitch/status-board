@@ -17,8 +17,8 @@ def _money(value) -> str:
 def to_html(board: dict) -> str:
     e = _esc
     parts = [
-        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>",
-        "<title>System Status Board</title>",
+        "<!doctype html><html lang=\"en\"><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>",
+        "<title>System Status Board</title></head><body>",
         "<style>body{font:15px/1.45 system-ui;max-width:900px;margin:1em auto;padding:0 .6em}"
         "h2{border-bottom:1px solid #ccc} .card{border:1px solid #ddd;border-radius:8px;padding:.4em .7em;margin:.35em 0}"
         ".open{color:#a40} table{border-collapse:collapse} td,th{padding:.15em .6em;border-bottom:1px solid #eee;text-align:left}</style>",
@@ -30,9 +30,14 @@ def to_html(board: dict) -> str:
             parts.append(f"<div class=card><b>{e(n['title'])}</b><br><small>{e(n['file'])}</small>")
             for o in n["open_items"]:
                 parts.append(f"<div class=open>• {e(o)}</div>")
+            extra = n.get("open_items_total", len(n["open_items"])) - len(n["open_items"])
+            if extra > 0:
+                parts.append(f"<div class=open>• …and {extra} more open item(s)</div>")
             parts.append("</div>")
     else:
         parts.append("<p>No notes files found under the given roots.</p>")
+    if len(board["notes"]) > 40:
+        parts.append(f"<p>…and {len(board['notes']) - 40} more notes files.</p>")
     u = board.get("usage")
     if u:
         parts.append(f"<h2>Agent API spend {e(u['month'])}</h2>")
@@ -57,6 +62,10 @@ def to_html(board: dict) -> str:
                              f"<td>{e(b['status'])}</td></tr>")
             parts.append("</table>")
     r = board.get("recordings")
+    if r and not r.get("available"):
+        why = "not found" if r.get("missing") else ("unreadable: " + e(r.get("error", "?")))
+        parts.append(f"<h2>Recordings (RCC)</h2><p><b>DO NOT KNOW:</b> database {why} "
+                     f"({e(r.get('path', ''))}).</p>")
     if r and r.get("available"):
         parts.append(f"<h2>Recordings (RCC)</h2><p>{r['recordings']} recordings, {r['total_minutes']} min — {e(r['by_status'])}</p>")
         for rec in r["recent"][:10]:
@@ -66,6 +75,9 @@ def to_html(board: dict) -> str:
     if sl:
         parts.append("<h2>Shot lists</h2>")
         for s in sl[:20]:
-            parts.append(f"<div class=card><b>{e(s['song'])}</b> — {s['shots']} shots<br><small>{e(s['file'])}</small></div>")
+            if s.get("error"):
+                parts.append(f"<div class=card><b>{e(s['song'])}</b> — <b>{e(s['error'])}</b><br><small>{e(s['file'])}</small></div>")
+            else:
+                parts.append(f"<div class=card><b>{e(s['song'])}</b> — {s['shots']} shots<br><small>{e(s['file'])}</small></div>")
     parts.append("</body></html>")
     return "\n".join(parts)

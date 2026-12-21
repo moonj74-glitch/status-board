@@ -40,8 +40,9 @@ def main(argv=None) -> int:
     if a.out:
         out = t.approved(a.out, exists=False)
         out.write_text(to_html(board), encoding="utf-8")
+        # Keep stdout pure JSON when --json is set; the Wrote line goes to stderr.
         print(f"Wrote {out} ({len(board['notes'])} notes files, "
-              f"{len(board.get('shotlists') or [])} shot lists)")
+              f"{len(board.get('shotlists') or [])} shot lists)", file=sys.stderr if a.json else sys.stdout)
     if not a.json and not a.out:
         print(json.dumps(board, indent=2, default=str))
     return 0

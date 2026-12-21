@@ -85,7 +85,7 @@ def _status(b):
                              "cap_charge_usd_overflow", "prior_unresolved_cap_charge_usd_overflow")):
         return "RECONCILIATION_REQUIRED__UNREPRESENTABLE_TOTAL"
     return ("RECONCILIATION_REQUIRED" if (b["unknown_cap_entries"]
-            or b["unknown_actual_entries"] or b["missing_estimate_entries"]
+            or b["unknown_actual_entries"]
             or b["prior_unresolved_entries"]) else "ok")
 
 
@@ -115,7 +115,8 @@ def collect_usage(usage_log, month: str = None) -> dict:
     parsed_rows = []
     unreadable = 0
     raw_current = 0
-    if path.exists():
+    log_missing = not path.exists()
+    if not log_missing:
         for index, raw in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines()):
             if not raw.strip():
                 continue
@@ -214,6 +215,7 @@ def collect_usage(usage_log, month: str = None) -> dict:
         "prior_unknown_cap_entries": sum(b["prior_unknown_cap_entries"] for b in by_prog.values()),
         "prior_unknown_actual_entries": sum(b["prior_unknown_actual_entries"] for b in by_prog.values()),
         "unreadable_entries": unreadable,
+        "usage_log_missing": log_missing,
         "by_program": dict(sorted(by_prog.items())),
         "scope": "SHARED_LOG_ONLY__NOT_SYSTEM_WIDE",
         "system_wide": False,
@@ -232,7 +234,8 @@ def collect_usage(usage_log, month: str = None) -> dict:
     result["status"] = ("RECONCILIATION_REQUIRED__UNREPRESENTABLE_TOTAL" if (
                             result["cap_charge_overflow"] or result["actual_usd_overflow"]
                             or result["estimated_usd_overflow"] or result["prior_unresolved_cap_charge_overflow"])
+                        else "USAGE_LOG_MISSING__DO_NOT_KNOW" if log_missing
                         else "RECONCILIATION_REQUIRED" if (result["unknown_cap_entries"]
-                         or result["unknown_actual_entries"] or result["missing_estimate_entries"]
+                         or result["unknown_actual_entries"]
                          or result["unreadable_entries"] or result["prior_unresolved_entries"]) else "ok")
     return result

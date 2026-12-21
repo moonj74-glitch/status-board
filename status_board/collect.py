@@ -17,6 +17,26 @@ from .usage import collect_usage as _collect_usage
 
 NOTE_PAT = re.compile(r"(notes|status|queue)", re.I)
 OPEN_PAT = re.compile(r"\b(open|todo|blocked|awaiting jason|needs jason|in progress)\b", re.I)
+# A keyword preceded closely by a negation ("not open", "no longer blocked") is not an open item.
+NEG_OPEN_PAT = re.compile(r"\b(not|no|never|nothing)\b[^.\n]{0,25}?\b(open|todo|blocked|awaiting jason|needs jason|in progress)\b", re.I)
+
+
+def _read_text(p: Path) -> str:
+    """BOM-aware read: UTF-16 LE/BE and UTF-8 BOM are decoded properly; anything
+    else is read as UTF-8 with replacement so one odd file never aborts the board."""
+    try:
+        raw = p.read_bytes()
+    except OSError:
+        return ""
+    if raw.startswith(b"\xff\xfe\x00\x00") or raw.startswith(b"\x00\x00\xfe\xff"):
+        return raw.decode("utf-32-le" if raw.startswith(b"\xff\xfe\x00\x00") else "utf-32-be", errors="replace")
+    if raw.startswith(b"\xff\xfe"):
+        return raw.decode("utf-16", errors="replace")  # codec consumes the BOM
+    if raw.startswith(b"\xfe\xff"):
+        return raw.decode("utf-16", errors="replace")
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return raw.decode("utf-8-sig", errors="replace")
+    return raw.decode("utf-8", errors="replace")
 
 
 def _month() -> str:
@@ -31,14 +51,16 @@ def collect_notes(roots: list) -> list[dict]:
             continue
         for p in sorted(root.rglob("*")):
             if p.is_file() and NOTE_PAT.search(p.name) and p.suffix.lower() in (".md", ".txt"):
-                try:
-                    text = p.read_text(encoding="utf-8", errors="replace")
-                except OSError:
+                text = _read_text(p)
+                if not text:
                     continue
-                first = next((l.strip("# ").strip() for l in text.splitlines() if l.strip()), "")
-                opens = [l.strip() for l in text.splitlines() if OPEN_PAT.search(l)][:5]
-                out.append({"file": str(p), "title": first[:120], "modified": p.stat().st_mtime,
-                            "open_items": opens})
+                lines = text.splitlines()
+                first = next((l.strip("# ").strip() for l in lines if l.strip()), "")
+                title = first[:120] + ("…" if len(first) > 120 else "")
+                opens_all = [l.strip() for l in lines
+                             if OPEN_PAT.search(l) and not NEG_OPEN_PAT.search(l)]
+                out.append({"file": str(p), "title": title, "modified": p.stat().st_mtime,
+                            "open_items": opens_all[:5], "open_items_total": len(opens_all)})
     out.sort(key=lambda r: r["modified"], reverse=True)
     return out
 
@@ -51,21 +73,25 @@ def collect_rcc(db_path) -> dict:
     import sqlite3
     p = Path(db_path)
     if not p.exists():
-        return {"available": False}
-    db = sqlite3.connect(str(p))
-    db.row_factory = sqlite3.Row
+        return {"available": False, "missing": True, "path": str(p)}
     try:
-        recs = [dict(r) for r in db.execute(
-            "SELECT id, filename, status, duration, created FROM recordings ORDER BY created DESC LIMIT 20")]
-        stats = dict(db.execute(
-            "SELECT COUNT(*) c, COALESCE(SUM(duration),0) d FROM recordings").fetchone())
-        by_status = {r["status"]: r["c"] for r in db.execute(
-            "SELECT status, COUNT(*) c FROM recordings GROUP BY status")}
-        return {"available": True, "recordings": stats["c"],
-                "total_minutes": round(stats["d"] / 60, 1),
-                "by_status": by_status, "recent": recs}
-    finally:
-        db.close()
+        db = sqlite3.connect(str(p))
+        db.row_factory = sqlite3.Row
+        try:
+            recs = [dict(r) for r in db.execute(
+                "SELECT id, filename, status, duration, created FROM recordings ORDER BY created DESC LIMIT 20")]
+            stats = dict(db.execute(
+                "SELECT COUNT(*) c, COALESCE(SUM(duration),0) d FROM recordings").fetchone())
+            by_status = {r["status"]: r["c"] for r in db.execute(
+                "SELECT status, COUNT(*) c FROM recordings GROUP BY status")}
+            return {"available": True, "recordings": stats["c"],
+                    "total_minutes": round(stats["d"] / 60, 1),
+                    "by_status": by_status, "recent": recs}
+        finally:
+            db.close()
+    except sqlite3.Error as e:
+        # A bad/unreadable database must never abort the whole board.
+        return {"available": False, "missing": False, "error": str(e), "path": str(p)}
 
 
 def collect_shotlists(roots: list) -> list[dict]:
@@ -76,13 +102,24 @@ def collect_shotlists(roots: list) -> list[dict]:
             continue
         for p in sorted(root.rglob("* - Shot List.json")):
             try:
-                data = json.loads(p.read_text(encoding="utf-8-sig"))
-            except (OSError, json.JSONDecodeError):
-                continue
-            sl = data.get("shot_list", data)
-            shots = sum(len(s.get("shots", [])) for s in sl.get("sections", []))
-            out.append({"file": str(p), "song": sl.get("song_title") or p.parent.name,
-                        "shots": shots, "modified": p.stat().st_mtime})
+                data = json.loads(_read_text(p))
+                if not isinstance(data, dict):
+                    raise ValueError("not an object")
+                sl = data.get("shot_list", data)
+                if not isinstance(sl, dict):
+                    raise ValueError("shot_list is not an object")
+                sections = sl.get("sections", [])
+                if not isinstance(sections, list):
+                    raise ValueError("sections is not a list")
+                shots = sum(len(s.get("shots", [])) for s in sections
+                            if isinstance(s, dict) and isinstance(s.get("shots", []), list))
+                out.append({"file": str(p), "song": str(sl.get("song_title") or p.parent.name),
+                            "shots": shots, "modified": p.stat().st_mtime})
+            except (OSError, ValueError, json.JSONDecodeError) as e:
+                # A malformed shot list is recorded, never aborts the board.
+                out.append({"file": str(p), "song": p.parent.name, "shots": 0,
+                            "error": f"unreadable shot list: {e}",
+                            "modified": p.stat().st_mtime if p.exists() else 0})
     out.sort(key=lambda r: r["modified"], reverse=True)
     return out
 
