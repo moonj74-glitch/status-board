@@ -45,6 +45,14 @@ def _sum(values):
     return total, False
 
 
+def _parse(text):
+    """JSON, or ValueError. Text nested thousands deep makes the parser give up with a different error."""
+    try:
+        return json.loads(text)
+    except RecursionError:
+        raise ValueError("nested too deeply to read") from None
+
+
 def _time(value):
     """Strict actual-date validation, the same contract the paid checkers use:
     only a real ISO string whose own month prefix agrees with the parsed date
@@ -56,7 +64,7 @@ def _time(value):
         parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
     except (ValueError, TypeError, OverflowError):
         return None
-    if parsed.year < 1:
+    if parsed.year < 2000:  # older than any paid call: the date is wrong
         return None
     month = parsed.strftime("%Y-%m")
     return parsed if value[:7] == month else None
@@ -108,9 +116,11 @@ def _charge_candidates(row, program):
     actual_unknown = (actual is None or "unknown" in cost_status
                       or "unpriced" in cost_status
                       or (program == "draft-stills" and actual is not None and actual <= 0))
-    provided = [_number(row.get("cap_charge_usd"))]
-    if not actual_unknown:
-        provided.append(actual)
+    # A cost labelled unknown still counts here at whatever amount was written: the paid programs count it too, and
+    # leaving it out would show less than they do. "actual_unknown" only decides what is reported as actual spend.
+    # The one exception: Draft Stills' old $0.00 means it knew no price, so it is not an amount.
+    no_price = program == "draft-stills" and actual is not None and actual <= 0
+    provided = [_number(row.get("cap_charge_usd")), None if no_price else actual]
     provided = [v for v in provided if v is not None]
     candidates = provided if provided else ([] if estimate is None else [estimate])
     return actual, estimate, actual_unknown, candidates
@@ -132,7 +142,7 @@ def collect_usage(usage_log, month: str = None) -> dict:
     pricing_damaged = 0
     import time as _time_mod
 
-    def _read_only(target):
+    def _read_only(target, errors="replace"):
         """Read-only read with ~2s OSError retry (Windows swap races). Never writes.
 
         Returns (text, outcome): text on success; outcome 'missing' only on genuine
@@ -141,9 +151,11 @@ def collect_usage(usage_log, month: str = None) -> dict:
         deadline = _time_mod.monotonic() + 2.0
         while True:
             try:
-                return target.read_text(encoding="utf-8", errors="replace"), None
+                return target.read_text(encoding="utf-8", errors=errors), None
             except FileNotFoundError:
                 return None, "missing"
+            except UnicodeDecodeError:
+                return None, "unreadable"
             except OSError:
                 if _time_mod.monotonic() >= deadline:
                     return None, "unreadable"
@@ -163,7 +175,8 @@ def collect_usage(usage_log, month: str = None) -> dict:
     reservations_status = "none"  # none | in_progress | RECONCILIATION_REQUIRED | DO_NOT_KNOW
     reserved_overflow = False
     reserved_raw = None
-    reserved_raw, reserved_outcome = _read_only(reserved_path)
+    # strict: no program writes broken text there, so if it is broken something else changed the file
+    reserved_raw, reserved_outcome = _read_only(reserved_path, errors="strict")
     if reserved_outcome == "missing":
         pass  # genuinely missing reservations file => zero set aside, status "none"
     elif reserved_outcome == "unreadable":
@@ -172,7 +185,7 @@ def collect_usage(usage_log, month: str = None) -> dict:
     else:
         data = None
         try:
-            data = json.loads(reserved_raw)
+            data = _parse(reserved_raw)
             if not isinstance(data, dict):
                 raise ValueError("not an object")
             total = 0.0
@@ -227,14 +240,15 @@ def collect_usage(usage_log, month: str = None) -> dict:
     log_missing = log_outcome == "missing"
     log_read_error = log_outcome == "unreadable"
     if log_raw is not None:
-        for index, raw in enumerate(log_raw.splitlines()):
+        # A record ends at a real line end only: splitlines() would also cut a title at a pasted U+2028 or U+0085.
+        for index, raw in enumerate(log_raw.split("\n")):
             if not raw.strip():
                 continue
             try:
-                row = json.loads(raw)
+                row = _parse(raw)
                 if not isinstance(row, dict):
                     raise ValueError("not an object")
-            except (json.JSONDecodeError, ValueError):
+            except ValueError:
                 unreadable += 1
                 continue
             parsed = _time(row.get("time"))
@@ -389,6 +403,6 @@ def collect_usage(usage_log, month: str = None) -> dict:
                         else "RECONCILIATION_REQUIRED__RESERVES_DO_NOT_KNOW" if reservations_status == "DO_NOT_KNOW"
                         else "RECONCILIATION_REQUIRED" if (result["unknown_cap_entries"]
                          or result["unknown_actual_entries"]
-                         or result["unreadable_entries"] or result["prior_unresolved_entries"]
+                         or result["unreadable_entries"] or pricing_damaged or result["prior_unresolved_entries"]
                          or reservations_status in ("RECONCILIATION_REQUIRED",)) else "ok")
     return result
