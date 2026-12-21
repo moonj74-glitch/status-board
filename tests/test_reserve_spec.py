@@ -58,7 +58,8 @@ def test_matrix_two_programs(tmp_path):
     res(tmp_path, {"r1": r_entry(0.50, prog="sync-pitch-kit"), "r2": r_entry(0.20, prog="shotlist-maker")})
     r = collect_usage(base_log(tmp_path), month=MONTH)
     assert r["counted_month_usd"] == 1.00
-    assert r["reserved_by_program"] == {"shotlist-maker": 1, "sync-pitch-kit": 1}
+    # per-program figures are USD sums, not entry counts
+    assert r["reserved_by_program"] == {"shotlist-maker": 0.20, "sync-pitch-kit": 0.50}
 
 
 def test_matrix_draft_intent_plus_reserve(tmp_path):

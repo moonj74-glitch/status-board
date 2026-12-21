@@ -120,7 +120,29 @@ def collect_usage(usage_log, month: str = None) -> dict:
     parsed_rows = []
     unreadable = 0
     raw_current = 0
-    log_missing = not path.exists()
+    pricing_damaged = 0
+    import time as _time_mod
+
+    def _read_only(target):
+        """Read-only read with ~2s OSError retry (Windows swap races). Never writes.
+
+        Returns (text, outcome): text on success; outcome 'missing' only on genuine
+        FileNotFoundError, 'unreadable' on any other failure. Path.exists() is not
+        trusted: it can report False on access denial, hiding a real read failure."""
+        deadline = _time_mod.monotonic() + 2.0
+        while True:
+            try:
+                return target.read_text(encoding="utf-8", errors="replace"), None
+            except FileNotFoundError:
+                return None, "missing"
+            except OSError:
+                if _time_mod.monotonic() >= deadline:
+                    return None, "unreadable"
+                _time_mod.sleep(0.05)
+
+    log_raw, log_outcome = _read_only(path)
+    log_missing = log_outcome == "missing"
+    log_read_error = log_outcome == "unreadable"
     # ---- Reservations: '<log>.reserved.json', read BEFORE the log (settlement writes
     # the log first, then drops the reserve, so reserve-first can transiently overcount,
     # never undercount). Read-only: no lock taken, nothing written/repaired/deleted.
@@ -135,29 +157,23 @@ def collect_usage(usage_log, month: str = None) -> dict:
     reservations_status = "none"  # none | in_progress | RECONCILIATION_REQUIRED | DO_NOT_KNOW
     reserved_overflow = False
     reserved_raw = None
-    if reserved_path.exists():
-        # ~2s of OSError retries (Windows swap races), then DO_NOT_KNOW. Read-only.
-        import time as _time_mod
-        deadline = _time_mod.monotonic() + 2.0
-        while True:
-            try:
-                reserved_raw = reserved_path.read_text(encoding="utf-8", errors="replace")
-                break
-            except OSError:
-                if _time_mod.monotonic() >= deadline:
-                    reserved_raw = None
-                    break
-                _time_mod.sleep(0.05)
-    if reserved_raw is None and reserved_path.exists():
+    reserved_raw, reserved_outcome = _read_only(reserved_path)
+    if reserved_outcome == "missing":
+        pass  # genuinely missing reservations file => zero set aside, status "none"
+    elif reserved_outcome == "unreadable":
         reservations_status = "DO_NOT_KNOW"
         reserved_usd = None
-    elif reserved_raw is not None:
+    else:
         data = None
         try:
             data = json.loads(reserved_raw)
             if not isinstance(data, dict):
                 raise ValueError("not an object")
             total = 0.0
+            entries = 0
+            unknown = 0
+            leftover = 0
+            by_prog = {}
             for rid, entry in data.items():
                 if not isinstance(entry, dict):
                     raise ValueError("entry")
@@ -173,20 +189,24 @@ def collect_usage(usage_log, month: str = None) -> dict:
                     total += usd
                     if not math.isfinite(total):
                         reserved_overflow = True
-                        total = None
                         raise ValueError("overflow")
-                    reserved_entries += 1
-                    reserved_by_program[prog] = reserved_by_program.get(prog, 0) + 1
+                    entries += 1
+                    by_prog[prog] = by_prog.get(prog, 0.0) + usd  # USD per program, not entry counts
                     if state == "cost unknown":
-                        reserved_unknown_entries += 1
+                        unknown += 1
                     elif state == "running":
-                        age = abs((dt.datetime.now(parsed.tzinfo) - parsed).total_seconds())
+                        # only past events can be stale; future timestamps stay in_progress
+                        age = (dt.datetime.now(parsed.tzinfo) - parsed).total_seconds()
                         if age > 30 * 60:
-                            reserved_left_over_entries += 1
-            reserved_usd = total if not reserved_overflow else None
-            if not data:
-                reservations_status = "none"
-            elif reserved_unknown_entries or reserved_left_over_entries:
+                            leftover += 1
+            reserved_usd = total
+            reserved_entries = entries
+            reserved_unknown_entries = unknown
+            reserved_left_over_entries = leftover
+            reserved_by_program = by_prog
+            if entries == 0:
+                reservations_status = "none"  # selected month decides; prior-month-only => none
+            elif unknown or leftover:
                 reservations_status = "RECONCILIATION_REQUIRED"
             else:
                 reservations_status = "in_progress"
@@ -196,8 +216,9 @@ def collect_usage(usage_log, month: str = None) -> dict:
             reserved_usd = None
             reservations_status = "DO_NOT_KNOW"
             reserved_entries = len(data) if isinstance(data, dict) else 0
-    if not log_missing:
-        for index, raw in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines()):
+            reserved_by_program = {}  # no partial/misleading per-program figures on damage
+    if log_raw is not None:
+        for index, raw in enumerate(log_raw.splitlines()):
             if not raw.strip():
                 continue
             try:
@@ -211,6 +232,11 @@ def collect_usage(usage_log, month: str = None) -> dict:
             if parsed is None:
                 unreadable += 1
                 continue
+            # a PROVIDED cost/cap field that cannot be priced makes the row unpriceable
+            # for the pinned tools even when another field is usable -> counted total null
+            for key in ("cost_usd", "cap_charge_usd"):
+                if key in row and row[key] is not None and _number(row[key]) is None:
+                    pricing_damaged += 1
             parsed_rows.append((index, row, parsed))
             if parsed.strftime("%Y-%m") == month:
                 raw_current += 1
@@ -295,7 +321,9 @@ def collect_usage(usage_log, month: str = None) -> dict:
         "prior_unknown_cap_entries": sum(b["prior_unknown_cap_entries"] for b in by_prog.values()),
         "prior_unknown_actual_entries": sum(b["prior_unknown_actual_entries"] for b in by_prog.values()),
         "unreadable_entries": unreadable,
+        "pricing_damaged_entries": pricing_damaged,
         "usage_log_missing": log_missing,
+        "usage_log_read_error": log_read_error,
         # spec fields (Claude reserve-accounting spec): canonical names
         "reserved_usd": reserved_usd,
         "reserved_entries": reserved_entries,
@@ -312,7 +340,11 @@ def collect_usage(usage_log, month: str = None) -> dict:
         "scope": "SHARED_LOG_ONLY__NOT_SYSTEM_WIDE",
         "system_wide": False,
     }
-    if _cap_ovf or reserved_overflow or reserved_usd is None or not math.isfinite(_cap_total + (reserved_usd or 0.0)):
+    # counted_month_usd is null whenever ANY ledger entry cannot be parsed/priced
+    # (unreadable row, malformed provided cost/cap, unpriceable row) or any reserve
+    # is damaged/unreadable, or the log itself was unreadable - never a partial sum.
+    if (_cap_ovf or reserved_overflow or reserved_usd is None or log_read_error
+            or unreadable or pricing_damaged or result["unknown_cap_entries"]):
         _counted = None
     else:
         _counted = _cap_total + (reserved_usd or 0.0)
@@ -333,6 +365,7 @@ def collect_usage(usage_log, month: str = None) -> dict:
     result["status"] = ("RECONCILIATION_REQUIRED__UNREPRESENTABLE_TOTAL" if (
                             result["cap_charge_overflow"] or result["actual_usd_overflow"]
                             or result["estimated_usd_overflow"] or result["prior_unresolved_cap_charge_overflow"])
+                        else "USAGE_LOG_UNREADABLE__DO_NOT_KNOW" if log_read_error
                         else "USAGE_LOG_MISSING__DO_NOT_KNOW" if log_missing
                         else "RECONCILIATION_REQUIRED__RESERVES_DO_NOT_KNOW" if reservations_status == "DO_NOT_KNOW"
                         else "RECONCILIATION_REQUIRED" if (result["unknown_cap_entries"]
