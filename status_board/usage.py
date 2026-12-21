@@ -116,6 +116,31 @@ def collect_usage(usage_log, month: str = None) -> dict:
     unreadable = 0
     raw_current = 0
     log_missing = not path.exists()
+    # Live outstanding reserves: '<log>.reserved.json' beside the shared log holds what
+    # calls still running (or whose cost never came back) could still cost. Per the pinned
+    # sources (draft-stills d21556e ledger.py, shotlist-maker b42be5e creditcore.py,
+    # sync-pitch-kit 6dc1f78), these count against the shared month's cap. Malformed or
+    # unreadable reservations fail closed - no invented numbers.
+    reserved_path = path.with_name(path.name + ".reserved.json")
+    reserves_usd = 0.0
+    reserves_entries = 0
+    reserved_file_status = "missing"
+    if not log_missing and reserved_path.exists():
+        try:
+            raw_res = json.loads(reserved_path.read_text(encoding="utf-8", errors="replace"))
+            if not isinstance(raw_res, dict):
+                raise ValueError("not an object")
+            for rid, entry in raw_res.items():
+                usd = _number(entry.get("usd")) if isinstance(entry, dict) else None
+                when = entry.get("time") if isinstance(entry, dict) else None
+                if usd is None or not isinstance(when, str):
+                    raise ValueError("bad reservation")
+                if when.startswith(month):
+                    reserves_usd += usd
+                    reserves_entries += 1
+            reserved_file_status = "ok"
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            reserved_file_status = "unreadable"
     if not log_missing:
         for index, raw in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines()):
             if not raw.strip():
@@ -216,10 +241,16 @@ def collect_usage(usage_log, month: str = None) -> dict:
         "prior_unknown_actual_entries": sum(b["prior_unknown_actual_entries"] for b in by_prog.values()),
         "unreadable_entries": unreadable,
         "usage_log_missing": log_missing,
+        "outstanding_reserves_usd": reserves_usd,
+        "outstanding_reserves_entries": reserves_entries,
+        "reserved_file_status": reserved_file_status,
         "by_program": dict(sorted(by_prog.items())),
         "scope": "SHARED_LOG_ONLY__NOT_SYSTEM_WIDE",
         "system_wide": False,
     }
+    _eff_cap, _eff_ovf = (None, True) if (_cap_ovf or not math.isfinite(_cap_total + reserves_usd)) else (_cap_total + reserves_usd, False)
+    result["effective_cap_charge_usd"] = _eff_cap
+    result["effective_cap_charge_overflow"] = _eff_ovf
     result["actual_total_usd"] = (None if (result["unknown_actual_entries"]
                                     or result["prior_unknown_actual_entries"]) else result["actual_usd"])
     result["actual_spend_status"] = (
@@ -235,6 +266,7 @@ def collect_usage(usage_log, month: str = None) -> dict:
                             result["cap_charge_overflow"] or result["actual_usd_overflow"]
                             or result["estimated_usd_overflow"] or result["prior_unresolved_cap_charge_overflow"])
                         else "USAGE_LOG_MISSING__DO_NOT_KNOW" if log_missing
+                        else "RECONCILIATION_REQUIRED__RESERVED_FILE_UNREADABLE" if reserved_file_status == "unreadable"
                         else "RECONCILIATION_REQUIRED" if (result["unknown_cap_entries"]
                          or result["unknown_actual_entries"]
                          or result["unreadable_entries"] or result["prior_unresolved_entries"]) else "ok")

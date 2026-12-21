@@ -42,6 +42,9 @@ def to_html(board: dict) -> str:
     if u:
         parts.append(f"<h2>Agent API spend {e(u['month'])}</h2>")
         parts.append(f"<p>{u['calls']} accounted calls; numeric cap-charge subset <b>{e(_money(u['cap_charge_usd']))}</b>; "
+                     f"live outstanding reserves ({e(u.get('reserved_file_status','missing'))}): "
+                     f"<b>{e(_money(u.get('outstanding_reserves_usd',0)))}</b> over {u.get('outstanding_reserves_entries',0)} entries; "
+                     f"effective cap subset <b>{e(_money(u.get('effective_cap_charge_usd')))}</b>; "
                      f"status <b>{e(u['status'])}</b>. {e(u['scope'])}.</p>")
         parts.append(f"<p>Reported actual: {e(_money(u['actual_usd']))} ({e(u['actual_spend_status'])}); "
                      f"estimated basis (not additive): {e(_money(u['estimated_usd']))}. "
