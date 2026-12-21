@@ -12,9 +12,23 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "local-tape-transcriber"))
+_SIBLING = Path(__file__).resolve().parents[2] / "local-tape-transcriber"
+if str(_SIBLING) not in sys.path:
+    sys.path.insert(0, str(_SIBLING))
 
-import transcriber as t  # approved-path rules
+try:
+    import transcriber as t  # approved-path rules
+except ImportError:
+    # Fail closed with an actionable message. The approved-path guard is never
+    # bypassed, and nothing is installed or vendored automatically.
+    sys.stderr.write(
+        "status-board: missing dependency 'transcriber' (the verified "
+        "local-tape-transcriber package). Expected at: "
+        f"{_SIBLING}\n"
+        "Fix: check out or restore the local-tape-transcriber sibling folder next to "
+        "this repository (same parent folder), or put its location on PYTHONPATH. "
+        "status-board will not install, download or vendor it for you.\n")
+    raise SystemExit(2)
 
 from . import __version__
 from .collect import build_board

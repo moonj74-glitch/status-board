@@ -124,3 +124,40 @@ def test_good_rcc_db_still_works(tmp_path):
     con.commit(); con.close()
     r = collect_rcc(db)
     assert r["available"] is True and r["recordings"] == 1
+
+
+def test_cli_missing_dependency_fails_closed_actionable(tmp_path):
+    """F1: with the verified transcriber sibling absent, the CLI must exit 2 with a
+    clear actionable message - never bypass the approved-path guard, never install."""
+    import sys, io, importlib.util
+    saved = sys.modules.get("transcriber")
+    sys.modules["transcriber"] = None  # any import of it raises ImportError
+    err = io.StringIO(); old = sys.stderr; sys.stderr = err
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "sb_cli_missing_dep", str(Path(__file__).resolve().parents[1] / "status_board" / "cli.py"))
+        mod = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(mod)
+            raise AssertionError("import should have failed closed")
+        except SystemExit as e:
+            assert e.code == 2
+    finally:
+        sys.stderr = old
+        if saved is None: sys.modules.pop("transcriber", None)
+        else: sys.modules["transcriber"] = saved
+    msg = err.getvalue()
+    assert "missing dependency 'transcriber'" in msg
+    assert "PYTHONPATH" in msg and "will not install" in msg
+
+
+def test_cli_normal_dependency_runs(tmp_path):
+    """F1 counterpart: with transcriber importable, the CLI works normally."""
+    import sys
+    if "transcriber" not in sys.modules:
+        fake = types.ModuleType("transcriber")
+        fake.approved = lambda p, exists=True, folder=False: Path(p)
+        sys.modules["transcriber"] = fake
+    root = tmp_path / "home"; root.mkdir()
+    rc = cli.main(["build", "--roots", str(root), "--json"])
+    assert rc == 0
