@@ -191,3 +191,39 @@ def test_second_legacy_row_preserves_first_estimate(tmp_path):
     assert first["cap_charge_usd"] == 0.5
     assert first["estimated_usd"] == 0.5
     assert collect_usage(log) == first
+
+
+def test_oversized_int_field_does_not_abort_and_valid_zero_survives(tmp_path):
+    import datetime
+    from status_board.usage import collect_usage
+    month = datetime.date.today().strftime("%Y-%m")
+    log = tmp_path / "usage.jsonl"
+    log.write_text("\n".join([
+        json.dumps({"time": f"{month}-01T00:00:00", "program": "draft-stills", "cost_usd": 10**400, "estimated_cost_usd": 0.25, "cap_charge_usd": 0.25}),
+        json.dumps({"time": f"{month}-02T00:00:00", "program": "shotlist-maker", "cost_usd": 0.0, "estimated_cost_usd": 0.0, "cap_charge_usd": 0.0}),
+    ]) + "\n", encoding="utf-8")
+    u = collect_usage(str(log), month)
+    # oversized int is invalid -> unknown actual, never raises, never invented
+    assert u["unknown_actual_entries"] == 1
+    # genuine known zero preserved as actual 0.0
+    assert u["by_program"]["shotlist-maker"]["actual_usd"] == 0.0
+    assert u["actual_usd"] == 0.0 and not u["actual_usd_overflow"]
+    json.dumps(u, allow_nan=False)  # strict JSON
+
+
+def test_aggregate_overflow_marked_unrepresentable_strict_json(tmp_path):
+    import datetime
+    from status_board.usage import collect_usage
+    month = datetime.date.today().strftime("%Y-%m")
+    log = tmp_path / "usage.jsonl"
+    log.write_text("\n".join([
+        json.dumps({"time": f"{month}-01T00:00:00", "program": "p", "cost_usd": 1e308, "estimated_cost_usd": 1e308, "cap_charge_usd": 1e308}),
+        json.dumps({"time": f"{month}-02T00:00:00", "program": "p", "cost_usd": 1e308, "estimated_cost_usd": 1e308, "cap_charge_usd": 1e308}),
+    ]) + "\n", encoding="utf-8")
+    u = collect_usage(str(log), month)
+    assert u["calls"] == 2  # valid records not lost
+    assert u["actual_usd"] is None and u["actual_usd_overflow"] is True
+    assert u["cap_charge_usd"] is None and u["cap_charge_overflow"] is True
+    assert u["estimated_usd"] is None and u["estimated_usd_overflow"] is True
+    assert u["by_program"]["p"]["actual_usd"] is None and u["by_program"]["p"]["actual_usd_overflow"] is True
+    json.dumps(u, allow_nan=False)  # must not emit inf/nan

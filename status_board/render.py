@@ -9,6 +9,8 @@ def _esc(s) -> str:
 
 
 def _money(value) -> str:
+    if value is None:
+        return "UNREPRESENTABLE (aggregate overflow)"
     return f"${float(value):.10g}"
 
 

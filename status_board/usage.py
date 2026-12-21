@@ -16,8 +16,33 @@ from pathlib import Path
 def _number(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    result = float(value)
+    try:
+        result = float(value)
+    except (OverflowError, ValueError):
+        return None  # e.g. int 10**400: oversized, never aborts collection
     return result if math.isfinite(result) and result >= 0 else None
+
+
+def _add(bucket, key, value):
+    """Overflow-safe accumulate: keeps the schema key, sets it to None and raises a
+    <key>_overflow flag instead of emitting inf (noncompliant JSON)."""
+    total = bucket[key] + value
+    if not math.isfinite(total):
+        bucket[key] = None
+        bucket[key + "_overflow"] = True
+    else:
+        bucket[key] = total
+
+
+def _sum(values):
+    total = 0.0
+    for v in values:
+        if v is None:
+            return None, True
+        total += v
+        if not math.isfinite(total):
+            return None, True
+    return total, False
 
 
 def _time(value):
@@ -128,16 +153,16 @@ def collect_usage(usage_log, month: str = None) -> dict:
         if estimate is None:
             b["missing_estimate_entries"] += 1
         else:
-            b["estimated_usd"] += estimate
+            _add(b, "estimated_usd", estimate)
         if "estimated_cost_usd" not in row or "cap_charge_usd" not in row:
             b["legacy_entries"] += 1
         if actual_unknown:
             b["unknown_actual_entries"] += 1
         else:
-            b["actual_usd"] += actual
+            _add(b, "actual_usd", actual)
         if candidates:
             cap = max(candidates)
-            b["cap_charge_usd"] += cap
+            _add(b, "cap_charge_usd", cap)
             b["usd"] = b["cap_charge_usd"]
         else:
             b["unknown_cap_entries"] += 1
@@ -153,7 +178,7 @@ def collect_usage(usage_log, month: str = None) -> dict:
         b["status"] = "ok"
         b["prior_unresolved_entries"] += 1
         if candidates:
-            b["prior_unresolved_cap_charge_usd"] += max(candidates)
+            _add(b, "prior_unresolved_cap_charge_usd", max(candidates))
         else:
             b["prior_unknown_cap_entries"] += 1
         if actual_unknown:
@@ -161,20 +186,28 @@ def collect_usage(usage_log, month: str = None) -> dict:
 
     for b in by_prog.values():
         b["status"] = _status(b)
+    _cap_total, _cap_ovf = _sum(b["cap_charge_usd"] for b in by_prog.values())
+    _act_total, _act_ovf = _sum(b["actual_usd"] for b in by_prog.values())
+    _est_total, _est_ovf = _sum(b["estimated_usd"] for b in by_prog.values())
+    _prior_cap_total, _prior_cap_ovf = _sum(b["prior_unresolved_cap_charge_usd"] for b in by_prog.values())
     result = {
         "month": month, "calls": sum(b["calls"] for b in by_prog.values()),
         "raw_current_entries": raw_current,
         "superseded_entries": max(0, raw_current - sum(b["calls"] for b in by_prog.values())),
-        "total_usd": sum(b["cap_charge_usd"] for b in by_prog.values()),
-        "cap_charge_usd": sum(b["cap_charge_usd"] for b in by_prog.values()),
-        "actual_usd": sum(b["actual_usd"] for b in by_prog.values()),
-        "estimated_usd": sum(b["estimated_usd"] for b in by_prog.values()),
+        "total_usd": _cap_total,
+        "cap_charge_usd": _cap_total,
+        "cap_charge_overflow": _cap_ovf,
+        "actual_usd": _act_total,
+        "actual_usd_overflow": _act_ovf,
+        "estimated_usd": _est_total,
+        "estimated_usd_overflow": _est_ovf,
         "unknown_cap_entries": sum(b["unknown_cap_entries"] for b in by_prog.values()) + unreadable,
         "unknown_actual_entries": sum(b["unknown_actual_entries"] for b in by_prog.values()) + unreadable,
         "missing_estimate_entries": sum(b["missing_estimate_entries"] for b in by_prog.values()),
         "legacy_entries": sum(b["legacy_entries"] for b in by_prog.values()),
         "prior_unresolved_entries": sum(b["prior_unresolved_entries"] for b in by_prog.values()),
-        "prior_unresolved_cap_charge_usd": sum(b["prior_unresolved_cap_charge_usd"] for b in by_prog.values()),
+        "prior_unresolved_cap_charge_usd": _prior_cap_total,
+        "prior_unresolved_cap_charge_overflow": _prior_cap_ovf,
         "prior_unknown_cap_entries": sum(b["prior_unknown_cap_entries"] for b in by_prog.values()),
         "prior_unknown_actual_entries": sum(b["prior_unknown_actual_entries"] for b in by_prog.values()),
         "unreadable_entries": unreadable,
