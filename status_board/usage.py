@@ -81,6 +81,9 @@ def empty_program():
 
 
 def _status(b):
+    if any(b.get(k) for k in ("actual_usd_overflow", "estimated_usd_overflow",
+                             "cap_charge_usd_overflow", "prior_unresolved_cap_charge_usd_overflow")):
+        return "RECONCILIATION_REQUIRED__UNREPRESENTABLE_TOTAL"
     return ("RECONCILIATION_REQUIRED" if (b["unknown_cap_entries"]
             or b["unknown_actual_entries"] or b["missing_estimate_entries"]
             or b["prior_unresolved_entries"]) else "ok")
@@ -218,13 +221,18 @@ def collect_usage(usage_log, month: str = None) -> dict:
     result["actual_total_usd"] = (None if (result["unknown_actual_entries"]
                                     or result["prior_unknown_actual_entries"]) else result["actual_usd"])
     result["actual_spend_status"] = (
-        "REPORTED_SUBSET__ACTUAL_TOTAL_DO_NOT_KNOW" if result["unknown_actual_entries"]
+        "UNREPRESENTABLE__ACTUAL_OVERFLOW" if result["actual_usd_overflow"]
+        else "REPORTED_SUBSET__ACTUAL_TOTAL_DO_NOT_KNOW" if result["unknown_actual_entries"]
         else "CURRENT_MONTH_REPORTED__PRIOR_ACTUAL_DO_NOT_KNOW" if result["prior_unknown_actual_entries"]
         else "REPORTED_NUMERIC_TOTAL__NOT_PROVIDER_VERIFIED")
     result["total_usd_status"] = (
-        "KNOWN_SUBSET__UNKNOWN_CAP_ENTRIES" if result["unknown_cap_entries"]
+        "UNREPRESENTABLE__CAP_OVERFLOW" if result["cap_charge_overflow"]
+        else "KNOWN_SUBSET__UNKNOWN_CAP_ENTRIES" if result["unknown_cap_entries"]
         else "NUMERIC_CAP_CHARGE_TOTAL__SHARED_LOG_ONLY")
-    result["status"] = ("RECONCILIATION_REQUIRED" if (result["unknown_cap_entries"]
+    result["status"] = ("RECONCILIATION_REQUIRED__UNREPRESENTABLE_TOTAL" if (
+                            result["cap_charge_overflow"] or result["actual_usd_overflow"]
+                            or result["estimated_usd_overflow"] or result["prior_unresolved_cap_charge_overflow"])
+                        else "RECONCILIATION_REQUIRED" if (result["unknown_cap_entries"]
                          or result["unknown_actual_entries"] or result["missing_estimate_entries"]
                          or result["unreadable_entries"] or result["prior_unresolved_entries"]) else "ok")
     return result

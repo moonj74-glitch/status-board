@@ -227,3 +227,29 @@ def test_aggregate_overflow_marked_unrepresentable_strict_json(tmp_path):
     assert u["estimated_usd"] is None and u["estimated_usd_overflow"] is True
     assert u["by_program"]["p"]["actual_usd"] is None and u["by_program"]["p"]["actual_usd_overflow"] is True
     json.dumps(u, allow_nan=False)  # must not emit inf/nan
+
+
+def test_overflow_forces_explicit_unrepresentable_status_and_html(tmp_path):
+    import datetime
+    from status_board.usage import collect_usage
+    from status_board.render import to_html
+    month = datetime.date.today().strftime("%Y-%m")
+    log = tmp_path / "usage.jsonl"
+    rows = [
+        json.dumps({"time": f"{month}-01T00:00:00", "program": "p", "cost_usd": 1e308, "estimated_cost_usd": 1e308, "cap_charge_usd": 1e308}),
+        json.dumps({"time": f"{month}-02T00:00:00", "program": "p", "cost_usd": 1e308, "estimated_cost_usd": 1e308, "cap_charge_usd": 1e308}),
+        json.dumps({"time": f"{month}-03T00:00:00", "program": "q", "cost_usd": None, "estimated_cost_usd": 0.25, "cap_charge_usd": 0.25}),
+    ]
+    log.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    u = collect_usage(str(log), month)
+    # top-level: unrepresentable, not ok/numeric
+    assert u["status"] == "RECONCILIATION_REQUIRED__UNREPRESENTABLE_TOTAL"
+    assert u["actual_spend_status"] == "UNREPRESENTABLE__ACTUAL_OVERFLOW"
+    assert u["total_usd_status"] == "UNREPRESENTABLE__CAP_OVERFLOW"
+    # per-program: p flagged, counts preserved (q stays authentic unknown, not overflow)
+    assert u["by_program"]["p"]["status"] == "RECONCILIATION_REQUIRED__UNREPRESENTABLE_TOTAL"
+    assert u["by_program"]["q"]["status"] == "RECONCILIATION_REQUIRED"  # unknown actual, no overflow
+    assert u["unknown_actual_entries"] == 1 and u["calls"] == 3
+    json.dumps(u, allow_nan=False)
+    html = to_html({"generated": "2026-12-20", "usage": u, "notes": [], "shotlists": [], "recordings": {"available": False}})
+    assert "UNREPRESENTABLE" in html and "RECONCILIATION_REQUIRED__UNREPRESENTABLE_TOTAL" in html

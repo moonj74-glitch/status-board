@@ -46,6 +46,9 @@ def to_html(board: dict) -> str:
         if (u["unknown_cap_entries"] or u["unknown_actual_entries"]
                 or u["prior_unknown_cap_entries"] or u["prior_unknown_actual_entries"]):
             parts.append("<p><b>DO NOT KNOW:</b> unknown costs are not zero and are not included as zero in the numeric subsets.</p>")
+        if any(u.get(k) for k in ("cap_charge_overflow", "actual_usd_overflow",
+                                   "estimated_usd_overflow", "prior_unresolved_cap_charge_overflow")):
+            parts.append("<p><b>UNREPRESENTABLE:</b> an aggregate overflowed float range; affected totals are null and flagged, not numeric.</p>")
         if u["by_program"]:
             parts.append("<table><tr><th>program</th><th>calls</th><th>cap subset</th><th>reported actual</th><th>estimated</th><th>status</th></tr>")
             for p, b in u["by_program"].items():
