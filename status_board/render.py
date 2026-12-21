@@ -30,15 +30,22 @@ def to_html(board: dict) -> str:
     u = board.get("usage")
     if u:
         parts.append(f"<h2>Agent API spend {e(u['month'])}</h2>")
-        parts.append(f"<p>{u['calls']} calls · known actual spend ${u.get('known_actual_usd', u['total_usd']):.2f}</p>")
-        parts.append(f"<p class=muted>cap charge (reserve-or-actual, used for cap accounting): ${u.get('cap_charge_usd', 0):.2f} · "
-                     f"estimated reserve: ${u.get('estimated_reserve_usd', 0):.2f} · "
+        ka = u.get('known_actual_usd', u.get('total_usd'))
+        ka_s = f"${ka:.2f}" if isinstance(ka, (int, float)) else "UNREPRESENTABLE (aggregate overflow)"
+        cap = u.get('cap_charge_usd'); est = u.get('estimated_reserve_usd')
+        cap_s = f"${cap:.2f}" if isinstance(cap, (int, float)) else "UNREPRESENTABLE (aggregate overflow)"
+        est_s = f"${est:.2f}" if isinstance(est, (int, float)) else "UNREPRESENTABLE (aggregate overflow)"
+        parts.append(f"<p>{u['calls']} calls · known actual spend {ka_s}</p>")
+        parts.append(f"<p class=muted>cap charge (reserve-or-actual, used for cap accounting): {cap_s} · "
+                     f"estimated reserve: {est_s} · "
                      f"unknown-actual rows (no valid cost_usd): {u.get('unknown_actual_count', 0)} · "
                      f"legacy unreconciled rows: {u.get('legacy_unreconciled_count', 0)}</p>")
         if u["by_program"]:
             parts.append("<table><tr><th>program</th><th>calls</th><th>usd</th></tr>")
             for p, b in u["by_program"].items():
-                parts.append(f"<tr><td>{e(p)}</td><td>{b['calls']}</td><td>${b['usd']:.2f}</td></tr>")
+                usd = b['usd']
+                usd_s = f"${usd:.2f}" if isinstance(usd, (int, float)) else "unrepresentable"
+                parts.append(f"<tr><td>{e(p)}</td><td>{b['calls']}</td><td>{usd_s}</td></tr>")
             parts.append("</table>")
     r = board.get("recordings")
     if r and r.get("available"):

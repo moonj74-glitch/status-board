@@ -67,6 +67,45 @@ def test_usage_separates_actual_unknown_estimate_cap_legacy(tmp_path):
     assert u["by_program"]["42"]["usd"] == 0.0  # non-string program key coerced, NaN actual -> not counted
 
 
+def _write_rows(tmp_path, rows):
+    import datetime
+    month = datetime.date.today().strftime("%Y-%m")
+    usage = tmp_path / "usage.jsonl"
+    usage.write_text("\n".join(r if isinstance(r, str) else json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    return usage
+
+
+def test_oversized_int_cost_does_not_abort_and_valid_record_survives(tmp_path):
+    from status_board.collect import collect_usage
+    import datetime
+    month = datetime.date.today().strftime("%Y-%m")
+    usage = _write_rows(tmp_path, [
+        {"time": f"{month}-01T00:00:00", "program": "draft-stills", "cost_usd": 10**400},
+        {"time": f"{month}-02T00:00:00", "program": "draft-stills", "cost_usd": 0.20},
+    ])
+    u = collect_usage(usage)  # must not raise OverflowError
+    assert abs(u["known_actual_usd"] - 0.20) < 1e-9
+    assert u["calls"] == 2
+    assert u["legacy_unreconciled_count"] == 1  # oversized field is invalid -> unreconciled, not invented
+
+
+def test_aggregate_overflow_marked_unrepresentable_and_json_compliant(tmp_path):
+    from status_board.collect import collect_usage
+    import datetime
+    month = datetime.date.today().strftime("%Y-%m")
+    usage = _write_rows(tmp_path, [
+        {"time": f"{month}-01T00:00:00", "program": "p", "cost_usd": 1e308, "cap_charge_usd": 1e308, "estimated_cost_usd": 1e308},
+        {"time": f"{month}-02T00:00:00", "program": "p", "cost_usd": 1e308, "cap_charge_usd": 1e308, "estimated_cost_usd": 1e308},
+    ])
+    u = collect_usage(usage)
+    assert u["calls"] == 2  # valid records not lost
+    assert u["known_actual_usd"] is None and u["known_actual_overflow"] is True
+    assert u["cap_charge_usd"] is None and u["cap_charge_overflow"] is True
+    assert u["estimated_reserve_usd"] is None and u["estimated_reserve_overflow"] is True
+    assert u["by_program"]["p"]["usd"] is None and u["by_program"]["p"]["usd_unrepresentable"] is True
+    json.dumps(u, allow_nan=False)  # must be JSON-compliant: no inf/nan emitted
+
+
 def test_html_renders_and_escapes(tmp_path):
     home, usage = make_tree(tmp_path)
     (home / "Song X" / "NOTES - Vibe - 2026-12-18.md").write_text(

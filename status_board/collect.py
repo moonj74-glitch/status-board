@@ -42,11 +42,30 @@ def collect_notes(roots: list) -> list[dict]:
 
 
 def _finite_number(v):
-    """Return float(v) only for real, finite numbers; None otherwise (incl. NaN/Inf/bool/str)."""
+    """Return float(v) only for real, finite numbers; None otherwise.
+
+    Guards OverflowError (e.g. int 10**400), NaN/Inf, bool, and non-numeric types,
+    so one oversized field can never abort collection or erase valid records."""
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return None
     import math
-    return float(v) if math.isfinite(v) else None
+    try:
+        f = float(v)
+    except (OverflowError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _safe_total(pairs):
+    """Sum (value) entries; return (total_or_None, overflowed). None marks an
+    unrepresentable aggregate - never emit inf/nan into JSON."""
+    import math
+    total = 0.0
+    for v in pairs:
+        total += v
+        if not math.isfinite(total):
+            return None, True
+    return total, False
 
 
 def collect_usage(usage_log) -> dict:
@@ -55,11 +74,9 @@ def collect_usage(usage_log) -> dict:
     month = _month()
     by_prog: dict[str, dict] = {}
     calls = 0
-    known_actual = 0.0          # rows where cost_usd is a real finite number (0.0 counts as known zero)
+    actuals, ests, caps = [], [], []
     unknown_actual_count = 0    # rows with reserve/cap info but no valid actual
     legacy_unreconciled = 0     # rows with no usable amount fields at all
-    est_reserve = 0.0           # sum of estimated_cost_usd where valid
-    cap_charge_total = 0.0      # sum of cap_charge_usd where valid (cap accounting: reserve-or-actual)
     if log.exists():
         for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
             line = line.strip()
@@ -76,31 +93,45 @@ def collect_usage(usage_log) -> dict:
             p = row.get("program", "?")
             if not isinstance(p, str):
                 p = str(p)
-            b = by_prog.setdefault(p, {"calls": 0, "usd": 0.0})
+            b = by_prog.setdefault(p, {"calls": 0, "usd": 0.0, "_vals": []})
             b["calls"] += 1
             actual = _finite_number(row.get("cost_usd"))
             cap = _finite_number(row.get("cap_charge_usd"))
             est = _finite_number(row.get("estimated_cost_usd"))
             if actual is not None:
-                known_actual += actual
-                b["usd"] = round(b["usd"] + actual, 6)  # known actual, zero preserved
+                actuals.append(actual)
+                b["_vals"].append(actual)  # known actual, zero preserved
             elif cap is not None or est is not None:
                 unknown_actual_count += 1  # priced unknown: counted via reserve/cap, not as actual
             else:
                 legacy_unreconciled += 1
             if est is not None:
-                est_reserve += est
+                ests.append(est)
             if cap is not None:
-                cap_charge_total += cap
+                caps.append(cap)
             calls += 1
+    known_actual, known_overflow = _safe_total(actuals)
+    est_total, est_overflow = _safe_total(ests)
+    cap_total, cap_overflow = _safe_total(caps)
+    by_prog_out = {}
+    for p, b in sorted(by_prog.items()):
+        vals = [v for v in (b.pop("_vals", []))]
+        t, ovf = _safe_total(vals)
+        b["usd"] = None if ovf else round(t, 6)
+        if ovf:
+            b["usd_unrepresentable"] = True
+        by_prog_out[p] = b
     return {"month": month, "calls": calls,
-            "total_usd": round(known_actual, 6),  # known actual spend only (legacy-compatible key)
-            "known_actual_usd": round(known_actual, 6),
+            "total_usd": known_actual if known_actual is not None else None,
+            "known_actual_usd": known_actual,
+            "known_actual_overflow": known_overflow,
             "unknown_actual_count": unknown_actual_count,
-            "estimated_reserve_usd": round(est_reserve, 6),
-            "cap_charge_usd": round(cap_charge_total, 6),
+            "estimated_reserve_usd": est_total,
+            "estimated_reserve_overflow": est_overflow,
+            "cap_charge_usd": cap_total,
+            "cap_charge_overflow": cap_overflow,
             "legacy_unreconciled_count": legacy_unreconciled,
-            "by_program": dict(sorted(by_prog.items()))}
+            "by_program": by_prog_out}
 
 
 def collect_rcc(db_path) -> dict:
