@@ -61,7 +61,11 @@ def collect_usage(usage_log) -> dict:
             p = row.get("program", "?")
             b = by_prog.setdefault(p, {"calls": 0, "usd": 0.0})
             b["calls"] += 1
-            c = float(row.get("cost_usd", 0) or 0)
+            cap_charge = row.get("cap_charge_usd")
+            if cap_charge is not None:
+                c = float(cap_charge)
+            else:
+                c = float(row.get("cost_usd", 0) or 0)
             b["usd"] = round(b["usd"] + c, 6)
             total += c
             calls += 1

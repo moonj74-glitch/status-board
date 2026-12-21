@@ -34,6 +34,26 @@ def test_board_collects_notes_shotlists_usage(tmp_path):
     assert "old" not in u["by_program"]  # other months excluded
 
 
+def test_usage_prefers_cap_charge_over_null_cost(tmp_path):
+    import datetime
+    home = tmp_path / "home"
+    home.mkdir()
+    usage = tmp_path / "usage.jsonl"
+    month = datetime.date.today().strftime("%Y-%m")
+    usage.write_text(
+        json.dumps({"time": f"{month}-01T10:00:00", "program": "draft-stills",
+                    "cost_usd": None, "estimated_cost_usd": 0.25, "cap_charge_usd": 0.25}) + "\n"
+        + json.dumps({"time": f"{month}-02T10:00:00", "program": "draft-stills",
+                      "cost_usd": None, "estimated_cost_usd": 0.25, "cap_charge_usd": 0.61}) + "\n"
+        + json.dumps({"time": f"{month}-03T10:00:00", "program": "draft-stills",
+                      "cost_usd": 0.30, "cap_charge_usd": None}) + "\n",
+        encoding="utf-8")
+    board = build_board([home], usage_log=usage)
+    u = board["usage"]
+    assert u["calls"] == 3
+    assert abs(u["total_usd"] - (0.25 + 0.61 + 0.30)) < 1e-9
+
+
 def test_html_renders_and_escapes(tmp_path):
     home, usage = make_tree(tmp_path)
     (home / "Song X" / "NOTES - Vibe - 2026-12-18.md").write_text(
