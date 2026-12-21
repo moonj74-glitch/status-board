@@ -41,11 +41,15 @@ def to_html(board: dict) -> str:
     u = board.get("usage")
     if u:
         parts.append(f"<h2>Agent API spend {e(u['month'])}</h2>")
+        # Lead with the exact counted figure; show components. Never show item/song names.
+        parts.append(f"<p><b>Counted this month: {e(_money(u.get('counted_month_usd')))}</b> "
+                     f"= logged calls {e(_money(u['cap_charge_usd']))} + reserves {e(_money(u.get('reserved_usd')))} "
+                     f"({u.get('reserved_entries', 0)} entries, status {e(u.get('reservations_status', 'none'))}); "
+                     f"overall status <b>{e(u['status'])}</b>. {e(u['scope'])}.</p>")
         parts.append(f"<p>{u['calls']} accounted calls; numeric cap-charge subset <b>{e(_money(u['cap_charge_usd']))}</b>; "
-                     f"live outstanding reserves ({e(u.get('reserved_file_status','missing'))}): "
-                     f"<b>{e(_money(u.get('outstanding_reserves_usd',0)))}</b> over {u.get('outstanding_reserves_entries',0)} entries; "
-                     f"effective cap subset <b>{e(_money(u.get('effective_cap_charge_usd')))}</b>; "
-                     f"status <b>{e(u['status'])}</b>. {e(u['scope'])}.</p>")
+                     f"live outstanding reserves: <b>{e(_money(u.get('reserved_usd', 0)))}</b> over {u.get('reserved_entries', 0)} entries "
+                     f"(unknown {u.get('reserved_unknown_entries', 0)}, left over &gt;30min {u.get('reserved_left_over_entries', 0)}); "
+                     f"status <b>{e(u['status'])}</b>.</p>")
         parts.append(f"<p>Reported actual: {e(_money(u['actual_usd']))} ({e(u['actual_spend_status'])}); "
                      f"estimated basis (not additive): {e(_money(u['estimated_usd']))}. "
                      f"Unknown cap/actual entries: {u['unknown_cap_entries']}/{u['unknown_actual_entries']}; "

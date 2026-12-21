@@ -69,8 +69,8 @@ def test_malformed_reserved_file_fails_closed(tmp_path):
     (tmp_path / "usage.jsonl.reserved.json").write_text('{"rid9": {"usd": "lots", "time": 5}}')
     r = collect_usage(log, month=M)
     assert r["reserved_file_status"] == "unreadable"
-    assert r["status"] == "RECONCILIATION_REQUIRED__RESERVED_FILE_UNREADABLE"
-    assert r["outstanding_reserves_usd"] == 0.0  # no invented numbers
+    assert r["status"] == "RECONCILIATION_REQUIRED__RESERVES_DO_NOT_KNOW"
+    assert r["outstanding_reserves_usd"] is None  # damaged -> null, no invented numbers
     assert r["cap_charge_usd"] == 0.70           # valid log rows still counted
 
 

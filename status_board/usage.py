@@ -90,15 +90,20 @@ def _status(b):
 
 
 def _charge_candidates(row, program):
+    """Pinned-source rule (draft-stills d21556e ledger.shared_month / shotlist-maker
+    b42be5e creditcore._charge): max of the PROVIDED cost_usd/cap_charge_usd; the
+    estimate counts only when neither is provided. Latest intent row wins (caller)."""
     actual = _number(row.get("cost_usd"))
     estimate = _estimate(row)
     cost_status = str(row.get("cost_status") or "").lower()
     actual_unknown = (actual is None or "unknown" in cost_status
                       or "unpriced" in cost_status
                       or (program == "draft-stills" and actual is not None and actual <= 0))
-    reserves = [_number(row.get(key)) for key in ("cap_charge_usd", "reserved_cost_usd")]
-    reserves = [value for value in reserves if value is not None]
-    candidates = ([] if actual_unknown else [actual]) + ([] if estimate is None else [estimate]) + reserves
+    provided = [_number(row.get("cap_charge_usd"))]
+    if not actual_unknown:
+        provided.append(actual)
+    provided = [v for v in provided if v is not None]
+    candidates = provided if provided else ([] if estimate is None else [estimate])
     return actual, estimate, actual_unknown, candidates
 
 
@@ -116,31 +121,81 @@ def collect_usage(usage_log, month: str = None) -> dict:
     unreadable = 0
     raw_current = 0
     log_missing = not path.exists()
-    # Live outstanding reserves: '<log>.reserved.json' beside the shared log holds what
-    # calls still running (or whose cost never came back) could still cost. Per the pinned
-    # sources (draft-stills d21556e ledger.py, shotlist-maker b42be5e creditcore.py,
-    # sync-pitch-kit 6dc1f78), these count against the shared month's cap. Malformed or
-    # unreadable reservations fail closed - no invented numbers.
+    # ---- Reservations: '<log>.reserved.json', read BEFORE the log (settlement writes
+    # the log first, then drops the reserve, so reserve-first can transiently overcount,
+    # never undercount). Read-only: no lock taken, nothing written/repaired/deleted.
+    # Counts even when the usage log itself is missing. Contract per Claude's spec as
+    # tested with draft-stills d21556e, shotlist-maker b42be5e, sync-pitch-kit 6dc1f78.
     reserved_path = path.with_name(path.name + ".reserved.json")
-    reserves_usd = 0.0
-    reserves_entries = 0
-    reserved_file_status = "missing"
-    if not log_missing and reserved_path.exists():
+    reserved_usd = 0.0            # null when damaged - never a partial sum
+    reserved_entries = 0
+    reserved_unknown_entries = 0  # state "cost unknown"
+    reserved_left_over_entries = 0  # state "running" older than 30 minutes
+    reserved_by_program = {}
+    reservations_status = "none"  # none | in_progress | RECONCILIATION_REQUIRED | DO_NOT_KNOW
+    reserved_overflow = False
+    reserved_raw = None
+    if reserved_path.exists():
+        # ~2s of OSError retries (Windows swap races), then DO_NOT_KNOW. Read-only.
+        import time as _time_mod
+        deadline = _time_mod.monotonic() + 2.0
+        while True:
+            try:
+                reserved_raw = reserved_path.read_text(encoding="utf-8", errors="replace")
+                break
+            except OSError:
+                if _time_mod.monotonic() >= deadline:
+                    reserved_raw = None
+                    break
+                _time_mod.sleep(0.05)
+    if reserved_raw is None and reserved_path.exists():
+        reservations_status = "DO_NOT_KNOW"
+        reserved_usd = None
+    elif reserved_raw is not None:
+        data = None
         try:
-            raw_res = json.loads(reserved_path.read_text(encoding="utf-8", errors="replace"))
-            if not isinstance(raw_res, dict):
+            data = json.loads(reserved_raw)
+            if not isinstance(data, dict):
                 raise ValueError("not an object")
-            for rid, entry in raw_res.items():
-                usd = _number(entry.get("usd")) if isinstance(entry, dict) else None
-                when = entry.get("time") if isinstance(entry, dict) else None
-                if usd is None or not isinstance(when, str):
-                    raise ValueError("bad reservation")
+            total = 0.0
+            for rid, entry in data.items():
+                if not isinstance(entry, dict):
+                    raise ValueError("entry")
+                usd = _number(entry.get("usd"))
+                when = entry.get("time")
+                parsed = _time(when) if isinstance(when, str) else None
+                if usd is None or parsed is None:
+                    raise ValueError("bad usd/time")  # bool/text/negative/NaN/nonfinite/ISO-invalid
+                state = str(entry.get("state") or "")
+                prog = str(entry.get("program") or "?")
+                # item/song names are deliberately never read into the report
                 if when.startswith(month):
-                    reserves_usd += usd
-                    reserves_entries += 1
-            reserved_file_status = "ok"
-        except (OSError, ValueError, TypeError, json.JSONDecodeError):
-            reserved_file_status = "unreadable"
+                    total += usd
+                    if not math.isfinite(total):
+                        reserved_overflow = True
+                        total = None
+                        raise ValueError("overflow")
+                    reserved_entries += 1
+                    reserved_by_program[prog] = reserved_by_program.get(prog, 0) + 1
+                    if state == "cost unknown":
+                        reserved_unknown_entries += 1
+                    elif state == "running":
+                        age = abs((dt.datetime.now(parsed.tzinfo) - parsed).total_seconds())
+                        if age > 30 * 60:
+                            reserved_left_over_entries += 1
+            reserved_usd = total if not reserved_overflow else None
+            if not data:
+                reservations_status = "none"
+            elif reserved_unknown_entries or reserved_left_over_entries:
+                reservations_status = "RECONCILIATION_REQUIRED"
+            else:
+                reservations_status = "in_progress"
+        except (ValueError, TypeError, json.JSONDecodeError):
+            # empty, cutoff JSON, not an object, missing usd/time, bad usd/time:
+            # the WHOLE sum is null, never a partial sum
+            reserved_usd = None
+            reservations_status = "DO_NOT_KNOW"
+            reserved_entries = len(data) if isinstance(data, dict) else 0
     if not log_missing:
         for index, raw in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines()):
             if not raw.strip():
@@ -241,16 +296,29 @@ def collect_usage(usage_log, month: str = None) -> dict:
         "prior_unknown_actual_entries": sum(b["prior_unknown_actual_entries"] for b in by_prog.values()),
         "unreadable_entries": unreadable,
         "usage_log_missing": log_missing,
-        "outstanding_reserves_usd": reserves_usd,
-        "outstanding_reserves_entries": reserves_entries,
-        "reserved_file_status": reserved_file_status,
+        # spec fields (Claude reserve-accounting spec): canonical names
+        "reserved_usd": reserved_usd,
+        "reserved_entries": reserved_entries,
+        "reserved_unknown_entries": reserved_unknown_entries,
+        "reserved_left_over_entries": reserved_left_over_entries,
+        "reserved_by_program": dict(sorted(reserved_by_program.items())),
+        "reservations_status": reservations_status,
+        "reserved_overflow": reserved_overflow,
+        # a7816d9-era aliases kept for compatibility
+        "outstanding_reserves_usd": reserved_usd,
+        "outstanding_reserves_entries": reserved_entries,
+        "reserved_file_status": {"none": "missing", "DO_NOT_KNOW": "unreadable"}.get(reservations_status, "ok"),
         "by_program": dict(sorted(by_prog.items())),
         "scope": "SHARED_LOG_ONLY__NOT_SYSTEM_WIDE",
         "system_wide": False,
     }
-    _eff_cap, _eff_ovf = (None, True) if (_cap_ovf or not math.isfinite(_cap_total + reserves_usd)) else (_cap_total + reserves_usd, False)
-    result["effective_cap_charge_usd"] = _eff_cap
-    result["effective_cap_charge_overflow"] = _eff_ovf
+    if _cap_ovf or reserved_overflow or reserved_usd is None or not math.isfinite(_cap_total + (reserved_usd or 0.0)):
+        _counted = None
+    else:
+        _counted = _cap_total + (reserved_usd or 0.0)
+    result["counted_month_usd"] = _counted  # exact pinned-reconciled counted figure (null if unknown)
+    result["effective_cap_charge_usd"] = _counted
+    result["effective_cap_charge_overflow"] = bool(_cap_ovf or reserved_overflow or _counted is None and (reserved_usd is None or _cap_ovf))
     result["actual_total_usd"] = (None if (result["unknown_actual_entries"]
                                     or result["prior_unknown_actual_entries"]) else result["actual_usd"])
     result["actual_spend_status"] = (
@@ -266,8 +334,9 @@ def collect_usage(usage_log, month: str = None) -> dict:
                             result["cap_charge_overflow"] or result["actual_usd_overflow"]
                             or result["estimated_usd_overflow"] or result["prior_unresolved_cap_charge_overflow"])
                         else "USAGE_LOG_MISSING__DO_NOT_KNOW" if log_missing
-                        else "RECONCILIATION_REQUIRED__RESERVED_FILE_UNREADABLE" if reserved_file_status == "unreadable"
+                        else "RECONCILIATION_REQUIRED__RESERVES_DO_NOT_KNOW" if reservations_status == "DO_NOT_KNOW"
                         else "RECONCILIATION_REQUIRED" if (result["unknown_cap_entries"]
                          or result["unknown_actual_entries"]
-                         or result["unreadable_entries"] or result["prior_unresolved_entries"]) else "ok")
+                         or result["unreadable_entries"] or result["prior_unresolved_entries"]
+                         or reservations_status in ("RECONCILIATION_REQUIRED",)) else "ok")
     return result
