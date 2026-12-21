@@ -41,35 +41,65 @@ def collect_notes(roots: list) -> list[dict]:
     return out
 
 
+def _finite_number(v):
+    """Return float(v) only for real, finite numbers; None otherwise (incl. NaN/Inf/bool/str)."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    import math
+    return float(v) if math.isfinite(v) else None
+
+
 def collect_usage(usage_log) -> dict:
+    import math
     log = Path(usage_log)
     month = _month()
     by_prog: dict[str, dict] = {}
-    total = 0.0
     calls = 0
+    known_actual = 0.0          # rows where cost_usd is a real finite number (0.0 counts as known zero)
+    unknown_actual_count = 0    # rows with reserve/cap info but no valid actual
+    legacy_unreconciled = 0     # rows with no usable amount fields at all
+    est_reserve = 0.0           # sum of estimated_cost_usd where valid
+    cap_charge_total = 0.0      # sum of cap_charge_usd where valid (cap accounting: reserve-or-actual)
     if log.exists():
         for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
             line = line.strip()
             if not line:
                 continue
             try:
-                row = json.loads(line)
+                row = json.loads(line, parse_constant=lambda c: c)  # keep NaN/Infinity as strings
             except json.JSONDecodeError:
+                continue  # malformed row: skip, never abort collection
+            if not isinstance(row, dict):
                 continue
             if not str(row.get("time", "")).startswith(month):
                 continue
             p = row.get("program", "?")
+            if not isinstance(p, str):
+                p = str(p)
             b = by_prog.setdefault(p, {"calls": 0, "usd": 0.0})
             b["calls"] += 1
-            cap_charge = row.get("cap_charge_usd")
-            if cap_charge is not None:
-                c = float(cap_charge)
+            actual = _finite_number(row.get("cost_usd"))
+            cap = _finite_number(row.get("cap_charge_usd"))
+            est = _finite_number(row.get("estimated_cost_usd"))
+            if actual is not None:
+                known_actual += actual
+                b["usd"] = round(b["usd"] + actual, 6)  # known actual, zero preserved
+            elif cap is not None or est is not None:
+                unknown_actual_count += 1  # priced unknown: counted via reserve/cap, not as actual
             else:
-                c = float(row.get("cost_usd", 0) or 0)
-            b["usd"] = round(b["usd"] + c, 6)
-            total += c
+                legacy_unreconciled += 1
+            if est is not None:
+                est_reserve += est
+            if cap is not None:
+                cap_charge_total += cap
             calls += 1
-    return {"month": month, "calls": calls, "total_usd": round(total, 6),
+    return {"month": month, "calls": calls,
+            "total_usd": round(known_actual, 6),  # known actual spend only (legacy-compatible key)
+            "known_actual_usd": round(known_actual, 6),
+            "unknown_actual_count": unknown_actual_count,
+            "estimated_reserve_usd": round(est_reserve, 6),
+            "cap_charge_usd": round(cap_charge_total, 6),
+            "legacy_unreconciled_count": legacy_unreconciled,
             "by_program": dict(sorted(by_prog.items()))}
 
 

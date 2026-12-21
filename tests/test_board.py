@@ -34,24 +34,37 @@ def test_board_collects_notes_shotlists_usage(tmp_path):
     assert "old" not in u["by_program"]  # other months excluded
 
 
-def test_usage_prefers_cap_charge_over_null_cost(tmp_path):
+def test_usage_separates_actual_unknown_estimate_cap_legacy(tmp_path):
     import datetime
+    from status_board.collect import collect_usage
     home = tmp_path / "home"
     home.mkdir()
     usage = tmp_path / "usage.jsonl"
     month = datetime.date.today().strftime("%Y-%m")
-    usage.write_text(
-        json.dumps({"time": f"{month}-01T10:00:00", "program": "draft-stills",
-                    "cost_usd": None, "estimated_cost_usd": 0.25, "cap_charge_usd": 0.25}) + "\n"
-        + json.dumps({"time": f"{month}-02T10:00:00", "program": "draft-stills",
-                      "cost_usd": None, "estimated_cost_usd": 0.25, "cap_charge_usd": 0.61}) + "\n"
-        + json.dumps({"time": f"{month}-03T10:00:00", "program": "draft-stills",
-                      "cost_usd": 0.30, "cap_charge_usd": None}) + "\n",
-        encoding="utf-8")
-    board = build_board([home], usage_log=usage)
-    u = board["usage"]
-    assert u["calls"] == 3
-    assert abs(u["total_usd"] - (0.25 + 0.61 + 0.30)) < 1e-9
+    rows = [
+        # null actual + estimate .25 + charge .61 -> unknown actual, cap counted
+        {"time": f"{month}-01T10:00:00", "program": "draft-stills", "cost_usd": None, "estimated_cost_usd": 0.25, "cap_charge_usd": 0.61},
+        # valid actual .30 + charge .40 -> known actual, cap counted
+        {"time": f"{month}-02T10:00:00", "program": "shotlist-maker", "cost_usd": 0.30, "cap_charge_usd": 0.40},
+        # missing all amounts -> legacy unreconciled
+        {"time": f"{month}-03T10:00:00", "program": "old-tool"},
+        # invalid cap but valid actual .20 -> known actual, cap ignored
+        {"time": f"{month}-04T10:00:00", "program": "draft-stills", "cost_usd": 0.20, "cap_charge_usd": "not-a-number"},
+        # malformed JSON line, then NaN actual, then a valid record
+        "{not json",
+        json.dumps({"time": f"{month}-05T10:00:00", "program": 42, "cost_usd": float("nan")}).replace('"NaN"', "NaN"),
+        {"time": f"{month}-06T10:00:00", "program": "shotlist-maker", "cost_usd": 0.0},  # known zero preserved
+    ]
+    usage.write_text("\n".join(r if isinstance(r, str) else json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    u = collect_usage(usage)
+    assert u["calls"] == 6  # 6 parsed rows in month; the malformed line is skipped without aborting
+    assert abs(u["known_actual_usd"] - (0.30 + 0.20 + 0.0)) < 1e-9
+    assert u["total_usd"] == u["known_actual_usd"]
+    assert u["unknown_actual_count"] == 1
+    assert u["legacy_unreconciled_count"] == 2  # missing-amounts row + NaN-actual row
+    assert abs(u["estimated_reserve_usd"] - 0.25) < 1e-9
+    assert abs(u["cap_charge_usd"] - (0.61 + 0.40)) < 1e-9
+    assert u["by_program"]["42"]["usd"] == 0.0  # non-string program key coerced, NaN actual -> not counted
 
 
 def test_html_renders_and_escapes(tmp_path):

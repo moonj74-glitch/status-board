@@ -29,7 +29,12 @@ def to_html(board: dict) -> str:
         parts.append("<p>No notes files found under the given roots.</p>")
     u = board.get("usage")
     if u:
-        parts.append(f"<h2>Agent API spend {e(u['month'])}</h2><p>{u['calls']} calls, ${u['total_usd']:.2f}</p>")
+        parts.append(f"<h2>Agent API spend {e(u['month'])}</h2>")
+        parts.append(f"<p>{u['calls']} calls · known actual spend ${u.get('known_actual_usd', u['total_usd']):.2f}</p>")
+        parts.append(f"<p class=muted>cap charge (reserve-or-actual, used for cap accounting): ${u.get('cap_charge_usd', 0):.2f} · "
+                     f"estimated reserve: ${u.get('estimated_reserve_usd', 0):.2f} · "
+                     f"unknown-actual rows (no valid cost_usd): {u.get('unknown_actual_count', 0)} · "
+                     f"legacy unreconciled rows: {u.get('legacy_unreconciled_count', 0)}</p>")
         if u["by_program"]:
             parts.append("<table><tr><th>program</th><th>calls</th><th>usd</th></tr>")
             for p, b in u["by_program"].items():
