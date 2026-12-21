@@ -149,6 +149,50 @@ def test_reserved_read_error_nulls_counted(tmp_path):
     assert r["counted_month_usd"] is None
 
 
+def test_reserve_snapshot_read_before_log_during_settlement(tmp_path):
+    # settlement writes the log first, then drops the reserve: reading the reserve
+    # FIRST can transiently overcount, never undercount. Simulate a settlement
+    # landing between the two reads and pin the observed read order.
+    log = _log(tmp_path, [_row(cost=0.30, cap=0.30)])
+    _res(tmp_path, {"r1": _rentry(0.70)})
+    rpath = tmp_path / "usage.jsonl.reserved.json"
+    order = []
+    settled = False
+    real_read_text = Path.read_text
+
+    def racing_read(self, *a, **kw):
+        nonlocal settled
+        text = real_read_text(self, *a, **kw)
+        order.append(self.name)
+        if not settled:
+            settled = True
+            with open(log, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(_row(cost=0.70, cap=0.70, iid="e2")) + "\n")
+            rpath.write_text("{}", encoding="utf-8")
+        return text
+
+    Path.read_text = racing_read
+    try:
+        r = collect_usage(log, month=MONTH)
+    finally:
+        Path.read_text = real_read_text
+    assert order[0] == "usage.jsonl.reserved.json"  # reserve-first snapshot order
+    assert r["counted_month_usd"] is not None and r["counted_month_usd"] >= 1.0  # never undercounts
+
+
+def test_combined_cap_plus_reserve_overflow_null_and_flagged(tmp_path):
+    # two individually finite 1e308 amounts: combined sum is inf -> null count,
+    # truthful overflow flag, reconciliation status, strict-JSON safe
+    _res(tmp_path, {"r1": _rentry(1e308)})
+    r = collect_usage(_log(tmp_path, [_row(cost=1e308, cap=1e308)]), month=MONTH)
+    assert r["counted_month_usd"] is None
+    assert r["counted_overflow"] is True
+    assert r["effective_cap_charge_usd"] is None
+    assert r["effective_cap_charge_overflow"] is True
+    assert r["status"] == "RECONCILIATION_REQUIRED__UNREPRESENTABLE_TOTAL"
+    json.dumps(r, allow_nan=False)  # must not raise: no inf/NaN in output
+
+
 def test_no_writes_no_lock_bytes_invariant(tmp_path):
     _res(tmp_path, {"r1": _rentry(0.50)})
     log = _log(tmp_path, [_row()])

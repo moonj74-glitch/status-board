@@ -140,9 +140,6 @@ def collect_usage(usage_log, month: str = None) -> dict:
                     return None, "unreadable"
                 _time_mod.sleep(0.05)
 
-    log_raw, log_outcome = _read_only(path)
-    log_missing = log_outcome == "missing"
-    log_read_error = log_outcome == "unreadable"
     # ---- Reservations: '<log>.reserved.json', read BEFORE the log (settlement writes
     # the log first, then drops the reserve, so reserve-first can transiently overcount,
     # never undercount). Read-only: no lock taken, nothing written/repaired/deleted.
@@ -217,6 +214,10 @@ def collect_usage(usage_log, month: str = None) -> dict:
             reservations_status = "DO_NOT_KNOW"
             reserved_entries = len(data) if isinstance(data, dict) else 0
             reserved_by_program = {}  # no partial/misleading per-program figures on damage
+    # ---- Usage log: read AFTER the reserved snapshot (see reserve-first contract above).
+    log_raw, log_outcome = _read_only(path)
+    log_missing = log_outcome == "missing"
+    log_read_error = log_outcome == "unreadable"
     if log_raw is not None:
         for index, raw in enumerate(log_raw.splitlines()):
             if not raw.strip():
@@ -343,14 +344,23 @@ def collect_usage(usage_log, month: str = None) -> dict:
     # counted_month_usd is null whenever ANY ledger entry cannot be parsed/priced
     # (unreadable row, malformed provided cost/cap, unpriceable row) or any reserve
     # is damaged/unreadable, or the log itself was unreadable - never a partial sum.
-    if (_cap_ovf or reserved_overflow or reserved_usd is None or log_read_error
+    # The combined log+reserve sum must also stay finite: two individually finite
+    # 1e308 amounts overflow to inf, which is null + flagged, never emitted (strict JSON).
+    counted_overflow = bool(_cap_ovf or reserved_overflow)
+    if (counted_overflow or reserved_usd is None or log_read_error
             or unreadable or pricing_damaged or result["unknown_cap_entries"]):
         _counted = None
     else:
-        _counted = _cap_total + (reserved_usd or 0.0)
+        _combined = _cap_total + (reserved_usd or 0.0)
+        if math.isfinite(_combined):
+            _counted = _combined
+        else:
+            _counted = None
+            counted_overflow = True
     result["counted_month_usd"] = _counted  # exact pinned-reconciled counted figure (null if unknown)
+    result["counted_overflow"] = counted_overflow  # genuine numeric overflow only, not damage
     result["effective_cap_charge_usd"] = _counted
-    result["effective_cap_charge_overflow"] = bool(_cap_ovf or reserved_overflow or _counted is None and (reserved_usd is None or _cap_ovf))
+    result["effective_cap_charge_overflow"] = counted_overflow
     result["actual_total_usd"] = (None if (result["unknown_actual_entries"]
                                     or result["prior_unknown_actual_entries"]) else result["actual_usd"])
     result["actual_spend_status"] = (
@@ -364,7 +374,8 @@ def collect_usage(usage_log, month: str = None) -> dict:
         else "NUMERIC_CAP_CHARGE_TOTAL__SHARED_LOG_ONLY")
     result["status"] = ("RECONCILIATION_REQUIRED__UNREPRESENTABLE_TOTAL" if (
                             result["cap_charge_overflow"] or result["actual_usd_overflow"]
-                            or result["estimated_usd_overflow"] or result["prior_unresolved_cap_charge_overflow"])
+                            or result["estimated_usd_overflow"] or result["prior_unresolved_cap_charge_overflow"]
+                            or counted_overflow)
                         else "USAGE_LOG_UNREADABLE__DO_NOT_KNOW" if log_read_error
                         else "USAGE_LOG_MISSING__DO_NOT_KNOW" if log_missing
                         else "RECONCILIATION_REQUIRED__RESERVES_DO_NOT_KNOW" if reservations_status == "DO_NOT_KNOW"
