@@ -46,11 +46,20 @@ def _sum(values):
 
 
 def _time(value):
-    try:
-        parsed = dt.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except (ValueError, TypeError):
+    """Strict actual-date validation, the same contract the paid checkers use:
+    only a real ISO string whose own month prefix agrees with the parsed date
+    counts. Compact ("20261221"), numeric and otherwise malformed dates are
+    refused (None), so their month is never assigned by coercion."""
+    if not isinstance(value, str):
         return None
-    return parsed if parsed.year >= 1 else None
+    try:
+        parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (ValueError, TypeError, OverflowError):
+        return None
+    if parsed.year < 1:
+        return None
+    month = parsed.strftime("%Y-%m")
+    return parsed if value[:7] == month else None
 
 
 _LEGACY_ESTIMATE = re.compile(
@@ -175,14 +184,13 @@ def collect_usage(usage_log, month: str = None) -> dict:
                 if not isinstance(entry, dict):
                     raise ValueError("entry")
                 usd = _number(entry.get("usd"))
-                when = entry.get("time")
-                parsed = _time(when) if isinstance(when, str) else None
+                parsed = _time(entry.get("time"))
                 if usd is None or parsed is None:
-                    raise ValueError("bad usd/time")  # bool/text/negative/NaN/nonfinite/ISO-invalid
+                    raise ValueError("bad usd/time")  # bool/text/negative/NaN/nonfinite/compact/numeric/ISO-invalid
                 state = str(entry.get("state") or "")
                 prog = str(entry.get("program") or "?")
                 # item/song names are deliberately never read into the report
-                if when.startswith(month):
+                if parsed.strftime("%Y-%m") == month:
                     total += usd
                     if not math.isfinite(total):
                         reserved_overflow = True
