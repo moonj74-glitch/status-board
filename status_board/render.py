@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import html
+import math
 
 
 def _esc(s) -> str:
@@ -12,6 +13,17 @@ def _money(value) -> str:
     if value is None:
         return "UNREPRESENTABLE (aggregate overflow)"
     return f"${float(value):.10g}"
+
+
+def _duration(value) -> str:
+    """SQLite columns take any type, so a duration may arrive as text or bytes.
+    Only a real, finite number of seconds is shown; anything else is marked, never
+    allowed to stop the board."""
+    if value is None or value == "":
+        return ""
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+        return f" · {value:.0f}s" if value else ""
+    return " · duration unreadable"
 
 
 def to_html(board: dict) -> str:
@@ -76,7 +88,7 @@ def to_html(board: dict) -> str:
     if r and r.get("available"):
         parts.append(f"<h2>Recordings (RCC)</h2><p>{r['recordings']} recordings, {r['total_minutes']} min — {e(r['by_status'])}</p>")
         for rec in r["recent"][:10]:
-            dur = f" · {rec['duration']:.0f}s" if rec.get("duration") else ""
+            dur = _duration(rec.get("duration"))
             parts.append(f"<div class=card><b>{e(rec['filename'])}</b> — {e(rec['status'])}{e(dur)}</div>")
     sl = board.get("shotlists") or []
     if sl:
