@@ -115,6 +115,11 @@ def collect_shotlists(roots: list) -> list[dict]:
                             if isinstance(s, dict) and isinstance(s.get("shots", []), list))
                 out.append({"file": str(p), "song": str(sl.get("song_title") or p.parent.name),
                             "shots": shots, "modified": p.stat().st_mtime})
+            except RecursionError:
+                # Nested thousands deep: the JSON parser gives up with RecursionError, not ValueError.
+                out.append({"file": str(p), "song": p.parent.name, "shots": 0,
+                            "error": "unreadable shot list: nested too deeply to read",
+                            "modified": p.stat().st_mtime if p.exists() else 0})
             except (OSError, ValueError, json.JSONDecodeError) as e:
                 # A malformed shot list is recorded, never aborts the board.
                 out.append({"file": str(p), "song": p.parent.name, "shots": 0,
