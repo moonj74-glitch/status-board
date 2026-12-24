@@ -100,7 +100,9 @@ def collect_shotlists(roots: list) -> list[dict]:
         root = Path(root)
         if not root.is_dir():
             continue
-        for p in sorted(root.rglob("* - Shot List.json")):
+        for p in sorted(root.rglob("* - Shot List*.json")):
+            if not re.search(r" - Shot List( v\d+)?\.json$", p.name, re.I):
+                continue  # Shot List Maker names a later one "- Shot List v2.json"
             try:
                 data = json.loads(_read_text(p))
                 if not isinstance(data, dict):

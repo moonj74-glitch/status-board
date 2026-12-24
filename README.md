@@ -14,7 +14,7 @@ py -m status_board build --roots C:\...\AI-Drive-mirror --out board.html --json 
 ```
 
 - Scans `--roots` for `NOTES*`/`STATUS*`/`QUEUE*` files (open items highlighted),
-  `* - Shot List.json` outputs, and optionally the shared usage log and an RCC
+  `* - Shot List.json` outputs (and later versions, `* - Shot List v2.json`), and optionally the shared usage log and an RCC
   database.
 - `--out` writes a static HTML board (new path only); `--json` prints the board
   as JSON for other agents.

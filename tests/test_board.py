@@ -50,3 +50,12 @@ def test_rcc_db_optional(tmp_path):
     assert board["usage"] is None and board["recordings"] is None
     page = to_html(board)
     assert "Recordings" not in page
+
+
+def test_revised_shot_lists_are_on_the_board(tmp_path):
+    one = json.dumps({"shot_list": {"song_title": "Song X", "sections": [{"shots": [{}]}]}})
+    names = ["Song X - Shot List.json", "Song X - Shot List v2.json", "Song X - Shot List v13.json"]
+    for name in names + ["Song X - Shot List notes.json", "Song X - Shot List v2 old.json"]:
+        (tmp_path / name).write_text(one, encoding="utf-8")
+    found = build_board([tmp_path])["shotlists"]
+    assert sorted(s["file"].rsplit("Song X - ", 1)[1] for s in found) == sorted(n[len("Song X - "):] for n in names)
