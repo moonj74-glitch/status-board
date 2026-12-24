@@ -3,6 +3,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+import pytest
+
 from status_board.render import to_html
 from status_board.usage import collect_usage
 
@@ -136,6 +138,8 @@ def test_cross_month_completion_supersedes_prior_intent(tmp_path):
 
 def test_team_status_uses_same_accounting(tmp_path, monkeypatch):
     path = Path(r"C:\Users\jason\AI-Development-Team\02-VIBE\Development\team_status.py")
+    if not path.exists():
+        pytest.skip("the team status script is only on Jason's PC")
     spec = importlib.util.spec_from_file_location("team_status_under_test", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

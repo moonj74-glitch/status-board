@@ -75,7 +75,7 @@ def collect_rcc(db_path) -> dict:
     if not p.exists():
         return {"available": False, "missing": True, "path": str(p)}
     try:
-        db = sqlite3.connect(str(p))
+        db = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True)  # the board only reads
         db.row_factory = sqlite3.Row
         try:
             recs = [dict(r) for r in db.execute(
