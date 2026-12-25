@@ -31,9 +31,9 @@ def to_html(board: dict) -> str:
     parts = [
         "<!doctype html><html lang=\"en\"><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>",
         "<title>System Status Board</title></head><body>",
-        "<style>body{font:15px/1.45 system-ui;max-width:900px;margin:1em auto;padding:0 .6em}"
+        "<style>body{font:15px/1.45 system-ui;max-width:900px;margin:1em auto;padding:0 .6em;overflow-wrap:anywhere}"
         "h2{border-bottom:1px solid #ccc} .card{border:1px solid #ddd;border-radius:8px;padding:.4em .7em;margin:.35em 0}"
-        ".open{color:#a40} table{border-collapse:collapse} td,th{padding:.15em .6em;border-bottom:1px solid #eee;text-align:left}</style>",
+        ".open{color:#a40} table{border-collapse:collapse;overflow-wrap:normal} td,th{padding:.15em .6em;border-bottom:1px solid #eee;text-align:left}</style>",
         f"<h1>System Status Board</h1><p>Generated {e(board['generated'])} — read-only, rebuilt from notes and tool outputs. Never hand-edit.</p>",
     ]
     parts.append("<h2>Notes &amp; process state</h2>")
@@ -54,7 +54,9 @@ def to_html(board: dict) -> str:
     if u:
         parts.append(f"<h2>Agent API spend {e(u['month'])}</h2>")
         # Lead with the exact counted figure; show components. Never show item/song names.
-        parts.append(f"<p><b>Counted this month: {e(_money(u.get('counted_month_usd'), u.get('counted_overflow')))}</b> "
+        counted = ("DO NOT KNOW (the spending record was not found)" if u.get("usage_log_missing")  # never a bold $0
+                   else _money(u.get("counted_month_usd"), u.get("counted_overflow")))
+        parts.append(f"<p><b>Counted this month: {e(counted)}</b> "
                      f"= logged calls {e(_money(u['cap_charge_usd']))} + reserves {e(_money(u.get('reserved_usd'), u.get('reserved_overflow')))} "
                      f"({u.get('reserved_entries', 0)} entries, status {e(u.get('reservations_status', 'none'))}); "
                      f"overall status <b>{e(u['status'])}</b>. {e(u['scope'])}.</p>")
@@ -74,12 +76,12 @@ def to_html(board: dict) -> str:
                                    "estimated_usd_overflow", "prior_unresolved_cap_charge_overflow")):
             parts.append("<p><b>UNREPRESENTABLE:</b> an aggregate overflowed float range; affected totals are null and flagged, not numeric.</p>")
         if u["by_program"]:
-            parts.append("<table><tr><th>program</th><th>calls</th><th>cap subset</th><th>reported actual</th><th>estimated</th><th>status</th></tr>")
+            parts.append("<div style='overflow-x:auto'><table><tr><th>program</th><th>calls</th><th>cap subset</th><th>reported actual</th><th>estimated</th><th>status</th></tr>")
             for p, b in u["by_program"].items():
                 parts.append(f"<tr><td>{e(p)}</td><td>{b['calls']}</td><td>{e(_money(b['cap_charge_usd']))}</td>"
                              f"<td>{e(_money(b['actual_usd']))}</td><td>{e(_money(b['estimated_usd']))}</td>"
                              f"<td>{e(b['status'])}</td></tr>")
-            parts.append("</table>")
+            parts.append("</table></div>")
     r = board.get("recordings")
     if r and not r.get("available"):
         why = "not found" if r.get("missing") else ("unreadable: " + e(r.get("error", "?")))

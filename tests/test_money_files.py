@@ -63,8 +63,18 @@ def test_a_damaged_record_is_named_as_damaged_not_as_an_overflow(tmp_path):
     log = tmp_path / "usage.jsonl"
     log.write_text('{"time": "2026-12-2\n', encoding="utf-8")
     page = to_html(build_board([tmp_path], usage_log=log))
-    assert "Counted this month: DO NOT KNOW" in page and "overflow" not in page
+    assert "Counted this month: DO NOT KNOW" in page and "aggregate overflow" not in page
     log.write_text("", encoding="utf-8")
     (tmp_path / "usage.jsonl.reserved.json").write_text('{"x":', encoding="utf-8")
     page = to_html(build_board([tmp_path], usage_log=log))
-    assert "reserves DO NOT KNOW" in page and "overflow" not in page
+    assert "reserves DO NOT KNOW" in page and "aggregate overflow" not in page
+
+
+def test_a_missing_record_is_not_shown_as_zero(tmp_path):
+    from status_board.collect import build_board
+    from status_board.render import to_html
+    page = to_html(build_board([tmp_path], usage_log=tmp_path / "gone.jsonl"))
+    assert "<b>Counted this month: DO NOT KNOW (the spending record was not found)</b>" in page
+    (tmp_path / "usage.jsonl").write_text("", encoding="utf-8")  # there, and empty: nothing was spent
+    page = to_html(build_board([tmp_path], usage_log=tmp_path / "usage.jsonl"))
+    assert "<b>Counted this month: $0</b>" in page
