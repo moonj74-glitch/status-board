@@ -55,3 +55,16 @@ def test_the_same_id_in_two_programs_is_two_calls(tmp_path):
 def test_a_cost_labelled_unknown_still_counts_as_the_paid_programs_count_it(tmp_path):
     r = board(tmp_path, line(cost_usd=5, cap_charge_usd=1, cost_status="unknown_actual"))
     assert r["counted_month_usd"] == 5 and r["actual_total_usd"] is None
+
+
+def test_a_damaged_record_is_named_as_damaged_not_as_an_overflow(tmp_path):
+    from status_board.collect import build_board
+    from status_board.render import to_html
+    log = tmp_path / "usage.jsonl"
+    log.write_text('{"time": "2026-12-2\n', encoding="utf-8")
+    page = to_html(build_board([tmp_path], usage_log=log))
+    assert "Counted this month: DO NOT KNOW" in page and "overflow" not in page
+    log.write_text("", encoding="utf-8")
+    (tmp_path / "usage.jsonl.reserved.json").write_text('{"x":', encoding="utf-8")
+    page = to_html(build_board([tmp_path], usage_log=log))
+    assert "reserves DO NOT KNOW" in page and "overflow" not in page

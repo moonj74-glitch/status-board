@@ -9,9 +9,9 @@ def _esc(s) -> str:
     return html.escape(str(s))
 
 
-def _money(value) -> str:
+def _money(value, overflow=True) -> str:
     if value is None:
-        return "UNREPRESENTABLE (aggregate overflow)"
+        return "UNREPRESENTABLE (aggregate overflow)" if overflow else "DO NOT KNOW (part of the record can't be read)"
     return f"${float(value):.10g}"
 
 
@@ -54,12 +54,12 @@ def to_html(board: dict) -> str:
     if u:
         parts.append(f"<h2>Agent API spend {e(u['month'])}</h2>")
         # Lead with the exact counted figure; show components. Never show item/song names.
-        parts.append(f"<p><b>Counted this month: {e(_money(u.get('counted_month_usd')))}</b> "
-                     f"= logged calls {e(_money(u['cap_charge_usd']))} + reserves {e(_money(u.get('reserved_usd')))} "
+        parts.append(f"<p><b>Counted this month: {e(_money(u.get('counted_month_usd'), u.get('counted_overflow')))}</b> "
+                     f"= logged calls {e(_money(u['cap_charge_usd']))} + reserves {e(_money(u.get('reserved_usd'), u.get('reserved_overflow')))} "
                      f"({u.get('reserved_entries', 0)} entries, status {e(u.get('reservations_status', 'none'))}); "
                      f"overall status <b>{e(u['status'])}</b>. {e(u['scope'])}.</p>")
         parts.append(f"<p>{u['calls']} accounted calls; numeric cap-charge subset <b>{e(_money(u['cap_charge_usd']))}</b>; "
-                     f"live outstanding reserves: <b>{e(_money(u.get('reserved_usd', 0)))}</b> over {u.get('reserved_entries', 0)} entries "
+                     f"live outstanding reserves: <b>{e(_money(u.get('reserved_usd', 0), u.get('reserved_overflow')))}</b> over {u.get('reserved_entries', 0)} entries "
                      f"(unknown {u.get('reserved_unknown_entries', 0)}, left over &gt;30min {u.get('reserved_left_over_entries', 0)}); "
                      f"status <b>{e(u['status'])}</b>.</p>")
         parts.append(f"<p>Reported actual: {e(_money(u['actual_usd']))} ({e(u['actual_spend_status'])}); "
