@@ -35,6 +35,16 @@ from .collect import build_board
 from .render import to_html
 
 
+def new_file(name) -> Path:
+    """A place for the report, settled before the work starts so a wrong name costs nothing."""
+    out = t.approved(name, exists=False)
+    if out.exists():
+        raise FileExistsError(17, "already there", str(out))
+    if not out.parent.is_dir():
+        raise FileNotFoundError(2, "no such folder", str(out.parent))
+    return out
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="status-board", description=__doc__)
     p.add_argument("--version", action="version", version=f"status-board {__version__}")
@@ -48,11 +58,11 @@ def main(argv=None) -> int:
     a = p.parse_args(argv)
 
     roots = [t.approved(r, exists=True, folder=True) for r in a.roots]
+    out = new_file(a.out) if a.out else None
     board = build_board(roots, usage_log=a.usage, rcc_db=a.rcc)
     if a.json:
         print(json.dumps(board, indent=2, default=str))
-    if a.out:
-        out = t.approved(a.out, exists=False)
+    if out is not None:
         out.write_text(to_html(board), encoding="utf-8")
         # Keep stdout pure JSON when --json is set; the Wrote line goes to stderr.
         print(f"Wrote {out} ({len(board['notes'])} notes files, "
@@ -62,5 +72,29 @@ def main(argv=None) -> int:
     return 0
 
 
+def why(exc) -> str:
+    """The reason a run could not go on, in one plain line."""
+    if isinstance(exc, FileNotFoundError):
+        return f"cannot find {exc.filename or exc}. Check the name and that its folder exists."
+    if isinstance(exc, FileExistsError):
+        return f"{exc.filename or exc} is already there. Nothing was written over it; choose a new name."
+    if isinstance(exc, PermissionError):
+        return f"Windows will not let this program open {exc.filename or exc}. It may be open in another program."
+    if isinstance(exc, UnicodeDecodeError):
+        return "a file it was given is not plain text (UTF-8)."
+    if isinstance(exc, json.JSONDecodeError):
+        return f"a file it was given is empty or is not a finished list (JSON): {exc}"
+    return str(exc) or type(exc).__name__
+
+
+def run(argv=None) -> int:
+    """What people start: a wrong folder, name or file ends in one plain sentence, not a wall of code."""
+    try:
+        return main(argv)
+    except (ValueError, OSError) as exc:
+        print(f"status-board stopped: {why(exc)}", file=sys.stderr)
+        return 2
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run())
