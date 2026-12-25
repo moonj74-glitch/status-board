@@ -48,12 +48,13 @@ def main(argv=None) -> int:
     a = p.parse_args(argv)
 
     roots = [t.approved(r, exists=True, folder=True) for r in a.roots]
+    out = t.approved(a.out, exists=False) if a.out else None  # before the work, so a taken name is told at once
     board = build_board(roots, usage_log=a.usage, rcc_db=a.rcc)
     if a.json:
         print(json.dumps(board, indent=2, default=str))
-    if a.out:
-        out = t.approved(a.out, exists=False)
-        out.write_text(to_html(board), encoding="utf-8")
+    if out:
+        with out.open("x", encoding="utf-8") as f:  # "x": never over a file made meanwhile
+            f.write(to_html(board))
         # Keep stdout pure JSON when --json is set; the Wrote line goes to stderr.
         print(f"Wrote {out} ({len(board['notes'])} notes files, "
               f"{len(board.get('shotlists') or [])} shot lists)", file=sys.stderr if a.json else sys.stdout)
