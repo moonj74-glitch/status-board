@@ -32,7 +32,9 @@ def test_adding_to_a_total_that_has_overflowed(tmp_path):
 @pytest.mark.parametrize("line, is_open", [
     ("TODO: render v2 (not blocked)", True), ("Upload not done - still open", True), ("No answer yet, blocked", True),
     ("Not blocked", False), ("no longer blocked", False), ("Nothing here is open", False), ("No open items", False),
-    ("Not yet open", False), ("nothing left open", False), ("open", True)])
+    ("Not yet open", False), ("nothing left open", False), ("open", True),
+    ("No open or blocked items", False), ("Nothing is open or in progress", False), ("No open, blocked or in progress items", False),
+    ("Not blocked and in progress", True), ("Not blocked, todo: mix", True)])
 def test_a_not_belongs_to_the_word_after_it(tmp_path, line, is_open):
     (tmp_path / "NOTES.md").write_text(f"# Title\n{line}\n", "utf-8")
     assert collect_notes([tmp_path])[0]["open_items_total"] == is_open
@@ -45,9 +47,25 @@ def test_a_notes_file_that_cannot_be_read_is_named(tmp_path, monkeypatch):
     assert "NOTES.md" in page and "DO NOT KNOW: this notes file could not be read (in use)" in page and "No notes files" not in page
 
 
+def test_a_notes_file_that_cannot_be_read_comes_first(tmp_path, monkeypatch):
+    for n in range(45):
+        (tmp_path / f"NOTES {n}.md").write_text("Fine", "utf-8")
+    real = Path.read_bytes
+
+    def read(self):
+        if self.name == "NOTES 7.md":
+            raise PermissionError(13, "in use")
+        return real(self)
+    monkeypatch.setattr(Path, "read_bytes", read)
+    assert "NOTES 7.md" in to_html(build_board([tmp_path]))
+
+
 def test_a_missing_spending_log_is_not_zero_spend(tmp_path):
     u = collect_usage(tmp_path / "nope.jsonl", "2026-01")
     assert u["actual_total_usd"] is None and u["actual_spend_status"].startswith("DO_NOT_KNOW")
     board = {**build_board([tmp_path]), "usage": u}
-    assert "Reported actual: DO NOT KNOW" in to_html(board)
+    page = to_html(board)
+    assert "Reported actual: DO NOT KNOW" in page and u["total_usd_status"].startswith("DO_NOT_KNOW")
+    for words in "logged calls DO NOT KNOW", "subset <b>DO NOT KNOW", "(not additive): DO NOT KNOW":
+        assert words in page
     assert "Reported actual: $2 (REPORTED" in to_html({**board, "usage": collect_usage(log(tmp_path, 2), "2026-01")})

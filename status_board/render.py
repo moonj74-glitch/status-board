@@ -53,23 +53,26 @@ def to_html(board: dict) -> str:
     u = board.get("usage")
     if u:
         parts.append(f"<h2>Agent API spend {e(u['month'])}</h2>")
+        not_read = u.get("usage_log_missing") or u.get("usage_log_read_error")
+
+        def logged(key):  # what comes from the spending log is not known when the log was not read
+            return "DO NOT KNOW" if not_read else _money(u[key])
         # Lead with the exact counted figure; show components. Never show item/song names.
         counted = ("DO NOT KNOW (the spending record was not found)" if u.get("usage_log_missing")  # never a bold $0
                    else _money(u.get("counted_month_usd"), u.get("counted_overflow")))
         parts.append(f"<p><b>Counted this month: {e(counted)}</b> "
-                     f"= logged calls {e(_money(u['cap_charge_usd']))} + reserves {e(_money(u.get('reserved_usd'), u.get('reserved_overflow')))} "
+                     f"= logged calls {e(logged('cap_charge_usd'))} + reserves {e(_money(u.get('reserved_usd'), u.get('reserved_overflow')))} "
                      f"({u.get('reserved_entries', 0)} entries, status {e(u.get('reservations_status', 'none'))}); "
                      f"overall status <b>{e(u['status'])}</b>. {e(u['scope'])}.</p>")
-        parts.append(f"<p>{u['calls']} accounted calls; numeric cap-charge subset <b>{e(_money(u['cap_charge_usd']))}</b>; "
+        parts.append(f"<p>{u['calls']} accounted calls; numeric cap-charge subset <b>{e(logged('cap_charge_usd'))}</b>; "
                      f"live outstanding reserves: <b>{e(_money(u.get('reserved_usd', 0), u.get('reserved_overflow')))}</b> over {u.get('reserved_entries', 0)} entries "
                      f"(unknown {u.get('reserved_unknown_entries', 0)}, left over &gt;30min {u.get('reserved_left_over_entries', 0)}); "
                      f"status <b>{e(u['status'])}</b>.</p>")
-        actual = "DO NOT KNOW" if u.get("usage_log_missing") or u.get("usage_log_read_error") else _money(u["actual_usd"])
-        parts.append(f"<p>Reported actual: {e(actual)} ({e(u['actual_spend_status'])}); "
-                     f"estimated basis (not additive): {e(_money(u['estimated_usd']))}. "
+        parts.append(f"<p>Reported actual: {e(logged('actual_usd'))} ({e(u['actual_spend_status'])}); "
+                     f"estimated basis (not additive): {e(logged('estimated_usd'))}. "
                      f"Unknown cap/actual entries: {u['unknown_cap_entries']}/{u['unknown_actual_entries']}; "
                      f"missing estimates: {u['missing_estimate_entries']}; prior unresolved: "
-                     f"{u['prior_unresolved_entries']} ({e(_money(u['prior_unresolved_cap_charge_usd']))} numeric reserve).</p>")
+                     f"{u['prior_unresolved_entries']} ({e(logged('prior_unresolved_cap_charge_usd'))} numeric reserve).</p>")
         if (u["unknown_cap_entries"] or u["unknown_actual_entries"]
                 or u["prior_unknown_cap_entries"] or u["prior_unknown_actual_entries"]):
             parts.append("<p><b>DO NOT KNOW:</b> unknown costs are not zero and are not included as zero in the numeric subsets.</p>")

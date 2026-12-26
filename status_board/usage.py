@@ -394,7 +394,8 @@ def collect_usage(usage_log, month: str = None) -> dict:
         else "CURRENT_MONTH_REPORTED__PRIOR_ACTUAL_DO_NOT_KNOW" if result["prior_unknown_actual_entries"]
         else "REPORTED_NUMERIC_TOTAL__NOT_PROVIDER_VERIFIED")
     result["total_usd_status"] = (
-        "UNREPRESENTABLE__CAP_OVERFLOW" if result["cap_charge_overflow"]
+        "DO_NOT_KNOW__USAGE_LOG_NOT_READ" if log_missing or log_read_error
+        else "UNREPRESENTABLE__CAP_OVERFLOW" if result["cap_charge_overflow"]
         else "KNOWN_SUBSET__UNKNOWN_CAP_ENTRIES" if result["unknown_cap_entries"]
         else "NUMERIC_CAP_CHARGE_TOTAL__SHARED_LOG_ONLY")
     result["status"] = ("RECONCILIATION_REQUIRED__UNREPRESENTABLE_TOTAL" if (

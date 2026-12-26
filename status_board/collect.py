@@ -18,7 +18,10 @@ from .usage import collect_usage as _collect_usage
 NOTE_PAT = re.compile(r"(notes|status|queue)", re.I)
 OPEN_PAT = re.compile(r"\b(open|todo|blocked|awaiting jason|needs jason|in progress)\b", re.I)
 # A keyword right after a negation ("not open", "no longer blocked", "nothing here is open") is not an open item.
-NEG_OPEN_PAT = re.compile(r"\b(not|no|never|nothing)\s+((yet|longer|currently|now|really|here|items?|tasks?|is|are|was|left|more|other|further|any|still)\s+)*(open|todo|blocked|awaiting jason|needs jason|in progress)\b", re.I)
+# It covers a list that ends in "or" ("no open or blocked items"), but not "and": "not blocked and in progress" is open.
+_KEYWORD = r"(open|todo|blocked|awaiting jason|needs jason|in progress)\b"
+NEG_OPEN_PAT = re.compile(r"\b(not|no|never|nothing)\s+((yet|longer|currently|now|really|here|items?|tasks?|is|are|was|left|more|other|further|any|still)\s+)*"
+                          + _KEYWORD + r"((\s*,\s*" + _KEYWORD + r")*\s*(,\s*)?((or|nor)\s+|/\s*)" + _KEYWORD + ")*", re.I)
 
 
 def _read_text(p: Path) -> str:
@@ -53,7 +56,7 @@ def collect_notes(roots: list) -> list[dict]:
                     modified = p.stat().st_mtime
                 except OSError as e:  # locked or refused: what it holds is not known, which is not the same as nothing
                     out.append({"file": str(p), "title": f"DO NOT KNOW: this notes file could not be read ({e.strerror or e})",
-                                "modified": 0, "open_items": [], "open_items_total": 0})
+                                "modified": 0, "unreadable": True, "open_items": [], "open_items_total": 0})
                     continue
                 if not text:
                     continue
@@ -64,7 +67,7 @@ def collect_notes(roots: list) -> list[dict]:
                              if OPEN_PAT.search(NEG_OPEN_PAT.sub(" ", l))]
                 out.append({"file": str(p), "title": title, "modified": modified,
                             "open_items": opens_all[:5], "open_items_total": len(opens_all)})
-    out.sort(key=lambda r: r["modified"], reverse=True)
+    out.sort(key=lambda r: (r.get("unreadable", False), r["modified"]), reverse=True)  # the board shows only the first 40
     return out
 
 
