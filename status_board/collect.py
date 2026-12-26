@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import stat
 from pathlib import Path
 
 from .usage import collect_usage as _collect_usage
@@ -20,7 +21,7 @@ OPEN_PAT = re.compile(r"\b(open|todo|blocked|awaiting jason|needs jason|in progr
 # A keyword right after a negation ("not open", "no longer blocked", "nothing here is open") is not an open item.
 # It covers a list that ends in "or" ("no open or blocked items"), but not "and": "not blocked and in progress" is open.
 _KEYWORD = r"(open|todo|blocked|awaiting jason|needs jason|in progress)\b"
-NEG_OPEN_PAT = re.compile(r"\b(not|no|never|nothing)\s+((yet|longer|currently|now|really|here|items?|tasks?|is|are|was|left|more|other|further|any|still)\s+)*"
+NEG_OPEN_PAT = re.compile(r"\b(not|no|never|nothing)\s+((yet|longer|currently|now|really|here|items?|tasks?|work|issues?|is|are|was|left|more|other|further|any|still)\s+)*"
                           + _KEYWORD + r"((\s*,\s*" + _KEYWORD + r")*\s*(,\s*)?((or|nor)\s+|/\s*)" + _KEYWORD + ")*", re.I)
 
 
@@ -50,8 +51,10 @@ def collect_notes(roots: list) -> list[dict]:
         if not root.is_dir():
             continue
         for p in sorted(root.rglob("*")):
-            if p.is_file() and NOTE_PAT.search(p.name) and p.suffix.lower() in (".md", ".txt"):
+            if NOTE_PAT.search(p.name) and p.suffix.lower() in (".md", ".txt"):
                 try:
+                    if not stat.S_ISREG(p.stat().st_mode):
+                        continue
                     text = _read_text(p)
                     modified = p.stat().st_mtime
                 except OSError as e:  # locked or refused: what it holds is not known, which is not the same as nothing
@@ -64,7 +67,7 @@ def collect_notes(roots: list) -> list[dict]:
                 first = next((l.strip("# ").strip() for l in lines if l.strip()), "")
                 title = first[:120] + ("…" if len(first) > 120 else "")
                 opens_all = [l.strip() for l in lines
-                             if OPEN_PAT.search(NEG_OPEN_PAT.sub(" ", l))]
+                             if OPEN_PAT.search(NEG_OPEN_PAT.sub(" ", re.sub(r"[*_`]+", "", l)))]
                 out.append({"file": str(p), "title": title, "modified": modified,
                             "open_items": opens_all[:5], "open_items_total": len(opens_all)})
     out.sort(key=lambda r: (r.get("unreadable", False), r["modified"]), reverse=True)  # the board shows only the first 40

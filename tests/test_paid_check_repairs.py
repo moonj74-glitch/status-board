@@ -34,7 +34,8 @@ def test_adding_to_a_total_that_has_overflowed(tmp_path):
     ("Not blocked", False), ("no longer blocked", False), ("Nothing here is open", False), ("No open items", False),
     ("Not yet open", False), ("nothing left open", False), ("open", True),
     ("No open or blocked items", False), ("Nothing is open or in progress", False), ("No open, blocked or in progress items", False),
-    ("Not blocked and in progress", True), ("Not blocked, todo: mix", True)])
+    ("No work in progress", False), ("No issues are open", False), ("Not **blocked**", False), ("No **open** items", False),
+    ("**Blocked**: mix", True), ("Not blocked and in progress", True), ("Not blocked, todo: mix", True)])
 def test_a_not_belongs_to_the_word_after_it(tmp_path, line, is_open):
     (tmp_path / "NOTES.md").write_text(f"# Title\n{line}\n", "utf-8")
     assert collect_notes([tmp_path])[0]["open_items_total"] == is_open
@@ -69,3 +70,12 @@ def test_a_missing_spending_log_is_not_zero_spend(tmp_path):
     for words in "logged calls DO NOT KNOW", "subset <b>DO NOT KNOW", "(not additive): DO NOT KNOW":
         assert words in page
     assert "Reported actual: $2 (REPORTED" in to_html({**board, "usage": collect_usage(log(tmp_path, 2), "2026-01")})
+
+
+def test_a_notes_file_whose_details_are_refused_is_named(tmp_path, monkeypatch):
+    (tmp_path / "NOTES.md").write_text("TODO: mix", "utf-8")
+    def refused(self, **k):  # what Python does with a refusal differs: is_file may say no, stat says why
+        raise PermissionError(13, "refused")
+    monkeypatch.setattr(Path, "is_file", lambda self: False)
+    monkeypatch.setattr(Path, "stat", refused)
+    assert [n["unreadable"] for n in collect_notes([tmp_path])] == [True]
