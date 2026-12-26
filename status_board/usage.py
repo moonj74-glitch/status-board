@@ -26,6 +26,8 @@ def _number(value):
 def _add(bucket, key, value):
     """Overflow-safe accumulate: keeps the schema key, sets it to None and raises a
     <key>_overflow flag instead of emitting inf (noncompliant JSON)."""
+    if bucket[key] is None:
+        return  # already past what a number can hold
     total = bucket[key] + value
     if not math.isfinite(total):
         bucket[key] = None
@@ -383,10 +385,11 @@ def collect_usage(usage_log, month: str = None) -> dict:
     result["counted_overflow"] = counted_overflow  # genuine numeric overflow only, not damage
     result["effective_cap_charge_usd"] = _counted
     result["effective_cap_charge_overflow"] = counted_overflow
-    result["actual_total_usd"] = (None if (result["unknown_actual_entries"]
+    result["actual_total_usd"] = (None if (log_missing or log_read_error or result["unknown_actual_entries"]
                                     or result["prior_unknown_actual_entries"]) else result["actual_usd"])
     result["actual_spend_status"] = (
-        "UNREPRESENTABLE__ACTUAL_OVERFLOW" if result["actual_usd_overflow"]
+        "DO_NOT_KNOW__USAGE_LOG_NOT_READ" if log_missing or log_read_error
+        else "UNREPRESENTABLE__ACTUAL_OVERFLOW" if result["actual_usd_overflow"]
         else "REPORTED_SUBSET__ACTUAL_TOTAL_DO_NOT_KNOW" if result["unknown_actual_entries"]
         else "CURRENT_MONTH_REPORTED__PRIOR_ACTUAL_DO_NOT_KNOW" if result["prior_unknown_actual_entries"]
         else "REPORTED_NUMERIC_TOTAL__NOT_PROVIDER_VERIFIED")

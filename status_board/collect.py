@@ -17,17 +17,14 @@ from .usage import collect_usage as _collect_usage
 
 NOTE_PAT = re.compile(r"(notes|status|queue)", re.I)
 OPEN_PAT = re.compile(r"\b(open|todo|blocked|awaiting jason|needs jason|in progress)\b", re.I)
-# A keyword preceded closely by a negation ("not open", "no longer blocked") is not an open item.
-NEG_OPEN_PAT = re.compile(r"\b(not|no|never|nothing)\b[^.\n]{0,25}?\b(open|todo|blocked|awaiting jason|needs jason|in progress)\b", re.I)
+# A keyword right after a negation ("not open", "no longer blocked", "nothing here is open") is not an open item.
+NEG_OPEN_PAT = re.compile(r"\b(not|no|never|nothing)\s+((yet|longer|currently|now|really|here|items?|tasks?|is|are|was|left|more|other|further|any|still)\s+)*(open|todo|blocked|awaiting jason|needs jason|in progress)\b", re.I)
 
 
 def _read_text(p: Path) -> str:
     """BOM-aware read: UTF-16 LE/BE and UTF-8 BOM are decoded properly; anything
     else is read as UTF-8 with replacement so one odd file never aborts the board."""
-    try:
-        raw = p.read_bytes()
-    except OSError:
-        return ""
+    raw = p.read_bytes()
     if raw.startswith(b"\xff\xfe\x00\x00") or raw.startswith(b"\x00\x00\xfe\xff"):
         return raw.decode("utf-32-le" if raw.startswith(b"\xff\xfe\x00\x00") else "utf-32-be", errors="replace")
     if raw.startswith(b"\xff\xfe"):
@@ -51,15 +48,21 @@ def collect_notes(roots: list) -> list[dict]:
             continue
         for p in sorted(root.rglob("*")):
             if p.is_file() and NOTE_PAT.search(p.name) and p.suffix.lower() in (".md", ".txt"):
-                text = _read_text(p)
+                try:
+                    text = _read_text(p)
+                    modified = p.stat().st_mtime
+                except OSError as e:  # locked or refused: what it holds is not known, which is not the same as nothing
+                    out.append({"file": str(p), "title": f"DO NOT KNOW: this notes file could not be read ({e.strerror or e})",
+                                "modified": 0, "open_items": [], "open_items_total": 0})
+                    continue
                 if not text:
                     continue
                 lines = text.splitlines()
                 first = next((l.strip("# ").strip() for l in lines if l.strip()), "")
                 title = first[:120] + ("…" if len(first) > 120 else "")
                 opens_all = [l.strip() for l in lines
-                             if OPEN_PAT.search(l) and not NEG_OPEN_PAT.search(l)]
-                out.append({"file": str(p), "title": title, "modified": p.stat().st_mtime,
+                             if OPEN_PAT.search(NEG_OPEN_PAT.sub(" ", l))]
+                out.append({"file": str(p), "title": title, "modified": modified,
                             "open_items": opens_all[:5], "open_items_total": len(opens_all)})
     out.sort(key=lambda r: r["modified"], reverse=True)
     return out

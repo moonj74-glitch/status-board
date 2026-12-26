@@ -53,8 +53,9 @@ def main(argv=None) -> int:
     if a.json:
         print(json.dumps(board, indent=2, default=str))
     if out:
-        with out.open("x", encoding="utf-8") as f:  # "x": never over a file made meanwhile
-            f.write(to_html(board))
+        page = to_html(board).encode("utf-8", "replace")  # first, so nothing can go wrong with the file half made
+        with out.open("xb") as f:  # "x": never over a file made meanwhile
+            f.write(page)
         # Keep stdout pure JSON when --json is set; the Wrote line goes to stderr.
         print(f"Wrote {out} ({len(board['notes'])} notes files, "
               f"{len(board.get('shotlists') or [])} shot lists)", file=sys.stderr if a.json else sys.stdout)

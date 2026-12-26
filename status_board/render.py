@@ -64,7 +64,8 @@ def to_html(board: dict) -> str:
                      f"live outstanding reserves: <b>{e(_money(u.get('reserved_usd', 0), u.get('reserved_overflow')))}</b> over {u.get('reserved_entries', 0)} entries "
                      f"(unknown {u.get('reserved_unknown_entries', 0)}, left over &gt;30min {u.get('reserved_left_over_entries', 0)}); "
                      f"status <b>{e(u['status'])}</b>.</p>")
-        parts.append(f"<p>Reported actual: {e(_money(u['actual_usd']))} ({e(u['actual_spend_status'])}); "
+        actual = "DO NOT KNOW" if u.get("usage_log_missing") or u.get("usage_log_read_error") else _money(u["actual_usd"])
+        parts.append(f"<p>Reported actual: {e(actual)} ({e(u['actual_spend_status'])}); "
                      f"estimated basis (not additive): {e(_money(u['estimated_usd']))}. "
                      f"Unknown cap/actual entries: {u['unknown_cap_entries']}/{u['unknown_actual_entries']}; "
                      f"missing estimates: {u['missing_estimate_entries']}; prior unresolved: "
