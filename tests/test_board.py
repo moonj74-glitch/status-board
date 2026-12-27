@@ -69,10 +69,11 @@ def test_explicit_empty_status_lines_are_not_open_items(tmp_path):
     (home / "NOTES.md").write_text(
         "# NOTES\nOPEN: nothing\nOpen: none\nno open items\nOPEN: fix parser\n"
         "Blocked: awaiting Jason\nOPEN: nothing, parser still broken\n"
-        "OPEN: fix nil\nBlocked: got none\n- TODO - nil\n", encoding="utf-8")
+        "OPEN: fix nil\nBlocked: got none\n- TODO - nil\n* open: none\n"
+        "OPEN: fix parser; blocked: none\n", encoding="utf-8")
     from status_board.collect import collect_notes
     note = collect_notes([home])[0]
     assert note["open_items"] == ["OPEN: fix parser", "Blocked: awaiting Jason",
                                  "OPEN: nothing, parser still broken", "OPEN: fix nil",
-                                 "Blocked: got none"], note["open_items"]
-    assert note["open_items_total"] == 5
+                                 "Blocked: got none", "OPEN: fix parser; blocked: none"], note["open_items"]
+    assert note["open_items_total"] == 6
