@@ -23,6 +23,9 @@ OPEN_PAT = re.compile(r"\b(open|todo|blocked|awaiting jason|needs jason|in progr
 _KEYWORD = r"(open|todo|blocked|awaiting jason|needs jason|in progress)\b"
 NEG_OPEN_PAT = re.compile(r"\b(not|no|never|nothing)\s+((yet|longer|currently|now|really|here|items?|tasks?|work|issues?|is|are|was|left|more|other|further|any|still)\s+)*"
                           + _KEYWORD + r"((\s*,\s*" + _KEYWORD + r")*\s*(,\s*)?((or|nor)\s+|/\s*)" + _KEYWORD + ")*", re.I)
+# A whole line that says a status is empty ("OPEN: nothing here.", "- TODO - nil") is not an open item. Real work
+# anywhere on the line ("OPEN: fix parser; blocked: none") keeps it. Rule and test by Vibe Code, 2026-12-27.
+EMPTY_OPEN_PAT = re.compile(r"^\s*(?:[-+]|\d+[.)])?\s*" + _KEYWORD + r"\s*[:\-–—]?\s*(nothing|none|nil)(\s+here)?\s*\.?\s*$", re.I)
 
 
 def _read_text(p: Path) -> str:
@@ -66,8 +69,8 @@ def collect_notes(roots: list) -> list[dict]:
                 lines = text.splitlines()
                 first = next((l.strip("# ").strip() for l in lines if l.strip()), "")
                 title = first[:120] + ("…" if len(first) > 120 else "")
-                opens_all = [l.strip() for l in lines
-                             if OPEN_PAT.search(NEG_OPEN_PAT.sub(" ", re.sub(r"[*_`]+", "", l)))]
+                plain = [(l.strip(), re.sub(r"[*_`]+", "", l)) for l in lines]
+                opens_all = [l for l, p in plain if OPEN_PAT.search(NEG_OPEN_PAT.sub(" ", p)) and not EMPTY_OPEN_PAT.search(p)]
                 out.append({"file": str(p), "title": title, "modified": modified,
                             "open_items": opens_all[:5], "open_items_total": len(opens_all)})
     out.sort(key=lambda r: (r.get("unreadable", False), r["modified"]), reverse=True)  # the board shows only the first 40

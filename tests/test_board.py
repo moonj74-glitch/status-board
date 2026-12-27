@@ -59,3 +59,21 @@ def test_revised_shot_lists_are_on_the_board(tmp_path):
         (tmp_path / name).write_text(one, encoding="utf-8")
     found = build_board([tmp_path])["shotlists"]
     assert sorted(s["file"].rsplit("Song X - ", 1)[1] for s in found) == sorted(n[len("Song X - "):] for n in names)
+
+
+def test_explicit_empty_status_lines_are_not_open_items(tmp_path):
+    # PRG-VIBE-20261227-02: "OPEN: nothing" / "Open: none" are empty statuses, not pending work;
+    # real open lines (incl. mixed with "nothing") must stay visible.
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "NOTES.md").write_text(
+        "# NOTES\nOPEN: nothing\nOpen: none\nno open items\nOPEN: fix parser\n"
+        "Blocked: awaiting Jason\nOPEN: nothing, parser still broken\n"
+        "OPEN: fix nil\nBlocked: got none\n- TODO - nil\n* open: none\n**OPEN:** nothing here.\n"
+        "OPEN: fix parser; blocked: none\n", encoding="utf-8")
+    from status_board.collect import collect_notes
+    note = collect_notes([home])[0]
+    assert note["open_items"] == ["OPEN: fix parser", "Blocked: awaiting Jason",
+                                 "OPEN: nothing, parser still broken", "OPEN: fix nil",
+                                 "Blocked: got none"], note["open_items"]  # board caps the list at 5
+    assert note["open_items_total"] == 6  # the mixed 'OPEN: fix parser; blocked: none' is counted, not dropped
