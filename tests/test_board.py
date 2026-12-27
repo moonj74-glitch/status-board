@@ -75,5 +75,5 @@ def test_explicit_empty_status_lines_are_not_open_items(tmp_path):
     note = collect_notes([home])[0]
     assert note["open_items"] == ["OPEN: fix parser", "Blocked: awaiting Jason",
                                  "OPEN: nothing, parser still broken", "OPEN: fix nil",
-                                 "Blocked: got none", "OPEN: fix parser; blocked: none"], note["open_items"]
-    assert note["open_items_total"] == 6
+                                 "Blocked: got none"], note["open_items"]  # board caps the list at 5
+    assert note["open_items_total"] == 6  # the mixed 'OPEN: fix parser; blocked: none' is counted, not dropped
