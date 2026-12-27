@@ -19,9 +19,10 @@ NOTE_PAT = re.compile(r"(notes|status|queue)", re.I)
 OPEN_PAT = re.compile(r"\b(open|todo|blocked|awaiting jason|needs jason|in progress)\b", re.I)
 # A keyword preceded closely by a negation ("not open", "no longer blocked") is not an open item.
 NEG_OPEN_PAT = re.compile(r"\b(not|no|never|nothing)\b[^.\n]{0,25}?\b(open|todo|blocked|awaiting jason|needs jason|in progress)\b", re.I)
-# An explicit EMPTY status ("OPEN: nothing", "Open: none") is not an open item either:
-# the keyword followed only by an empty marker at the end of the line.
-EMPTY_OPEN_PAT = re.compile(r"\b(open|todo|blocked|awaiting jason|needs jason|in progress)\b[^.\n]{0,10}?\b(nothing|none|nil)\s*$", re.I)
+# An explicit EMPTY status ("OPEN: nothing", "Open: none", "- todo - nil") is not an open item:
+# a status label followed only by optional whitespace, one separator character, and an empty
+# token at the end of the line — no intervening words ("OPEN: fix nil" stays visible).
+EMPTY_OPEN_PAT = re.compile(r"\b(open|todo|blocked|awaiting jason|needs jason|in progress)\b\s*[:\-–—]?\s*(nothing|none|nil)\b\s*$", re.I)
 
 
 def _read_text(p: Path) -> str:
