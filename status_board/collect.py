@@ -19,6 +19,9 @@ NOTE_PAT = re.compile(r"(notes|status|queue)", re.I)
 OPEN_PAT = re.compile(r"\b(open|todo|blocked|awaiting jason|needs jason|in progress)\b", re.I)
 # A keyword preceded closely by a negation ("not open", "no longer blocked") is not an open item.
 NEG_OPEN_PAT = re.compile(r"\b(not|no|never|nothing)\b[^.\n]{0,25}?\b(open|todo|blocked|awaiting jason|needs jason|in progress)\b", re.I)
+# An explicit EMPTY status ("OPEN: nothing", "Open: none") is not an open item either:
+# the keyword followed only by an empty marker at the end of the line.
+EMPTY_OPEN_PAT = re.compile(r"\b(open|todo|blocked|awaiting jason|needs jason|in progress)\b[^.\n]{0,10}?\b(nothing|none|nil)\s*$", re.I)
 
 
 def _read_text(p: Path) -> str:
@@ -58,7 +61,7 @@ def collect_notes(roots: list) -> list[dict]:
                 first = next((l.strip("# ").strip() for l in lines if l.strip()), "")
                 title = first[:120] + ("…" if len(first) > 120 else "")
                 opens_all = [l.strip() for l in lines
-                             if OPEN_PAT.search(l) and not NEG_OPEN_PAT.search(l)]
+                             if OPEN_PAT.search(l) and not NEG_OPEN_PAT.search(l) and not EMPTY_OPEN_PAT.search(l)]
                 out.append({"file": str(p), "title": title, "modified": p.stat().st_mtime,
                             "open_items": opens_all[:5], "open_items_total": len(opens_all)})
     out.sort(key=lambda r: r["modified"], reverse=True)
