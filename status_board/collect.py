@@ -23,8 +23,9 @@ OPEN_PAT = re.compile(r"\b(todo|blocked|awaiting jason|needs jason|in progress)\
                       r"|\bopen(\s*:|\s+[-–—]|\s+(items?|tasks?|issues?|questions?|jobs?|work)\b)|[\[(]open[\])]"
                       r"|\b(still|is|are|was|were|remains?|left|stays?|status|state)\s*[:\-–—]?\s*open\b"
                       r"|^\s*(?:[-+]|\d+[.)])?\s*open\s*\.?\s*$|\s[-–—]\s+open\s+\d"
+                      r"|\bopen\s+(?:points?\b|for\s)|^\s*(?:[-+]|\d+[.)])?\s*open\s*\.\s|^[\s>]*(?:[-+]|\d+[.)])?\s*\[ ?\]\s*\S"
                       r"|(?-i:\bOPEN\b(?!\s+(?:THE|A|AN|IT|THIS|THAT|YOUR)\b))", re.I)
-DONE_PAT = re.compile(r"^[\s>]*(?:[-+]|\d+[.)])?\s*\[[x✓✔]\]", re.I)  # a ticked box
+DONE_PAT = re.compile(r"^[\s>]*(?:[-+]|\d+[.)])?\s*(?:\[[x✓✔]\]|~~.*~~\s*$)", re.I)  # a ticked box
 UNREAD = "DO NOT KNOW: this folder could not be read"
 # A keyword right after a negation ("not open", "no longer blocked", "nothing here is open") is not an open item.
 # It covers a list that ends in "or" ("no open or blocked items"), but not "and": "not blocked and in progress" is open.

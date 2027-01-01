@@ -3,6 +3,8 @@ import json
 import os
 from pathlib import Path
 
+import pytest
+
 from status_board.collect import build_board, collect_notes
 from status_board.render import to_html
 
@@ -80,3 +82,12 @@ def test_damaged_sections_are_named_with_partial_count(tmp_path):
 def test_real_items_remain_open(tmp_path):
     lines = ["OPEN: fix the parser", "BLOCKED: waiting for a file", "- [ ] TODO: x"]
     assert items(tmp_path, lines) == lines
+
+
+@pytest.mark.parametrize("line, is_open", [
+    ("- [ ] send the file", 1), ("Open point: who pays", 1), ("Open. Waiting for an answer", 1), ("Open for the band: the cover", 1),
+    ("- [x] send the file", 0), ("~~OPEN: an old thing~~", 0), ("No open points", 0), ("Open it. Then press Play", 0), ("[ ]", 0)])
+def test_more_ways_to_write_open_work(tmp_path, line, is_open):
+    """Found while checking b4f5a9f: an empty box without the word TODO was never open work. Claude Fable, 2027-01-01."""
+    (tmp_path / "NOTES a.txt").write_text(f"title\n{line}", encoding="utf-8")
+    assert build_board([tmp_path])["notes"][0]["open_items_total"] == is_open
