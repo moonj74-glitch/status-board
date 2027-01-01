@@ -36,6 +36,13 @@ def to_html(board: dict) -> str:
         ".open{color:#a40} table{border-collapse:collapse;overflow-wrap:normal} td,th{padding:.15em .6em;border-bottom:1px solid #eee;text-align:left}</style>",
         f"<h1>System Status Board</h1><p>Generated {e(board['generated'])} — read-only, rebuilt from notes and tool outputs. Never hand-edit.</p>",
     ]
+    if board.get("sources"):
+        parts.append("<h2>Folders read</h2><div style='overflow-x:auto'><table><tr><th>for</th><th>folder</th><th>state</th><th>read at</th></tr>")
+        for s in board["sources"]:
+            shown = f"<b class=open>{e(s['state'])}</b>" if s["state"].startswith("DO NOT KNOW") else e(s["state"])
+            parts.append(f"<tr><td>{'shot lists' if s['kind'] == 'shotlists' else e(s['kind'])}</td><td>{e(s['folder'])}</td>"
+                         f"<td>{shown}</td><td>{e(s['checked_at'])}</td></tr>")
+        parts.append("</table></div>")
     parts.append("<h2>Notes &amp; process state</h2>")
     if board["notes"]:
         for n in board["notes"][:40]:
@@ -103,6 +110,8 @@ def to_html(board: dict) -> str:
             if s.get("error"):
                 parts.append(f"<div class=card><b>{e(s['song'])}</b> — <b>{e(s['error'])}</b><br><small>{e(s['file'])}</small></div>")
             else:
-                parts.append(f"<div class=card><b>{e(s['song'])}</b> — {s['shots']} shots<br><small>{e(s['file'])}</small></div>")
+                part = (f" (incomplete)<br><span class=open>DO NOT KNOW: could not be counted: {e(', '.join(s['damaged_sections']))}</span>"
+                        if s.get("incomplete") else "")
+                parts.append(f"<div class=card><b>{e(s['song'])}</b> — {s['shots']} shots{part}<br><small>{e(s['file'])}</small></div>")
     parts.append("</body></html>")
     return "\n".join(parts)

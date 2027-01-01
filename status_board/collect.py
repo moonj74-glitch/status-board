@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import re
 import stat
 from pathlib import Path
@@ -17,7 +18,14 @@ from pathlib import Path
 from .usage import collect_usage as _collect_usage
 
 NOTE_PAT = re.compile(r"(notes|status|queue)", re.I)
-OPEN_PAT = re.compile(r"\b(open|todo|blocked|awaiting jason|needs jason|in progress)\b", re.I)
+# "Open" is a status ("OPEN:", "- open -", "still open", "open items"), not the instruction "Open the folder".
+OPEN_PAT = re.compile(r"\b(todo|blocked|awaiting jason|needs jason|in progress)\b"
+                      r"|\bopen(\s*:|\s+[-–—]|\s+(items?|tasks?|issues?|questions?|jobs?|work)\b)|[\[(]open[\])]"
+                      r"|\b(still|is|are|was|were|remains?|left|stays?|status|state)\s*[:\-–—]?\s*open\b"
+                      r"|^\s*(?:[-+]|\d+[.)])?\s*open\s*\.?\s*$|\s[-–—]\s+open\s+\d"
+                      r"|(?-i:\bOPEN\b(?!\s+(?:THE|A|AN|IT|THIS|THAT|YOUR)\b))", re.I)
+DONE_PAT = re.compile(r"^[\s>]*(?:[-+]|\d+[.)])?\s*\[[x✓✔]\]", re.I)  # a ticked box
+UNREAD = "DO NOT KNOW: this folder could not be read"
 # A keyword right after a negation ("not open", "no longer blocked", "nothing here is open") is not an open item.
 # It covers a list that ends in "or" ("no open or blocked items"), but not "and": "not blocked and in progress" is open.
 _KEYWORD = r"(open|todo|blocked|awaiting jason|needs jason|in progress)\b"
@@ -47,13 +55,25 @@ def _month() -> str:
     return dt.date.today().strftime("%Y-%m")
 
 
-def collect_notes(roots: list) -> list[dict]:
+def _files(root, kind: str, sources: list | None) -> list[Path]:
+    """Every file under root. Adds to sources whether the folder was read, was empty or could not be read,
+    with one more line for each folder inside it that could not be read."""
+    found, refused = [], []
+    for folder, _, names in os.walk(root, onerror=lambda e: refused.append(e.filename)):
+        found += [Path(folder, n) for n in names]
+    if sources is not None:
+        now = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+        refused = [str(f) for f in refused]
+        rows = [] if str(root) in refused else [(str(root), "read" if found or refused else "empty")]
+        sources += [{"kind": kind, "folder": f, "state": s, "checked_at": now}
+                    for f, s in rows + [(f, UNREAD) for f in refused]]
+    return sorted(found)
+
+
+def collect_notes(roots: list, sources: list | None = None) -> list[dict]:
     out = []
     for root in roots:
-        root = Path(root)
-        if not root.is_dir():
-            continue
-        for p in sorted(root.rglob("*")):
+        for p in _files(root, "notes", sources):
             if NOTE_PAT.search(p.name) and p.suffix.lower() in (".md", ".txt"):
                 try:
                     if not stat.S_ISREG(p.stat().st_mode):
@@ -70,7 +90,8 @@ def collect_notes(roots: list) -> list[dict]:
                 first = next((l.strip("# ").strip() for l in lines if l.strip()), "")
                 title = first[:120] + ("…" if len(first) > 120 else "")
                 plain = [(l.strip(), re.sub(r"[*_`]+", "", l)) for l in lines]
-                opens_all = [l for l, p in plain if OPEN_PAT.search(NEG_OPEN_PAT.sub(" ", p)) and not EMPTY_OPEN_PAT.search(p)]
+                opens_all = [l for l, p in plain if OPEN_PAT.search(NEG_OPEN_PAT.sub(" ", p))
+                             and not EMPTY_OPEN_PAT.search(p) and not DONE_PAT.search(p)]
                 out.append({"file": str(p), "title": title, "modified": modified,
                             "open_items": opens_all[:5], "open_items_total": len(opens_all)})
     out.sort(key=lambda r: (r.get("unreadable", False), r["modified"]), reverse=True)  # the board shows only the first 40
@@ -106,13 +127,20 @@ def collect_rcc(db_path) -> dict:
         return {"available": False, "missing": False, "error": str(e), "path": str(p)}
 
 
-def collect_shotlists(roots: list) -> list[dict]:
+def _damaged_sections(sections: list) -> list[str]:
+    """The sections whose shots cannot be counted, by number and name."""
+    out = []
+    for i, s in enumerate(sections, 1):
+        if not (isinstance(s, dict) and isinstance(s.get("shots"), list)):
+            name = next((s[k] for k in ("section", "name", "title") if s.get(k)), "") if isinstance(s, dict) else ""
+            out.append(f"section {i}" + (f" ({name})" if name else ""))
+    return out
+
+
+def collect_shotlists(roots: list, sources: list | None = None) -> list[dict]:
     out = []
     for root in roots:
-        root = Path(root)
-        if not root.is_dir():
-            continue
-        for p in sorted(root.rglob("* - Shot List*.json")):
+        for p in _files(root, "shotlists", sources):
             if not re.search(r" - Shot List( v\d+)?\.json$", p.name, re.I):
                 continue  # Shot List Maker names a later one "- Shot List v2.json"
             try:
@@ -125,10 +153,11 @@ def collect_shotlists(roots: list) -> list[dict]:
                 sections = sl.get("sections", [])
                 if not isinstance(sections, list):
                     raise ValueError("sections is not a list")
-                shots = sum(len(s.get("shots", [])) for s in sections
-                            if isinstance(s, dict) and isinstance(s.get("shots", []), list))
+                damaged = _damaged_sections(sections)
+                shots = sum(len(s["shots"]) for s in sections if isinstance(s, dict) and isinstance(s.get("shots"), list))
                 out.append({"file": str(p), "song": str(sl.get("song_title") or p.parent.name),
-                            "shots": shots, "modified": p.stat().st_mtime})
+                            "shots": shots, "incomplete": bool(damaged), "damaged_sections": damaged,
+                            "modified": p.stat().st_mtime})
             except RecursionError:
                 # Nested thousands deep: the JSON parser gives up with RecursionError, not ValueError.
                 out.append({"file": str(p), "song": p.parent.name, "shots": 0,
@@ -144,10 +173,12 @@ def collect_shotlists(roots: list) -> list[dict]:
 
 
 def build_board(roots, usage_log=None, rcc_db=None) -> dict:
+    sources: list[dict] = []
     return {
         "generated": dt.datetime.now().isoformat(timespec="seconds"),
-        "notes": collect_notes(roots),
+        "notes": collect_notes(roots, sources),
         "usage": collect_usage(usage_log) if usage_log else None,
         "recordings": collect_rcc(rcc_db) if rcc_db else None,
-        "shotlists": collect_shotlists(roots),
+        "shotlists": collect_shotlists(roots, sources),
+        "sources": sources,  # filled by the two lines that read folders
     }
