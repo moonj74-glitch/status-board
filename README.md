@@ -19,6 +19,13 @@ py -m status_board build --roots C:\...\AI-Drive-mirror --out board.html --json 
 - `--out` writes a static HTML board (new path only); `--json` prints the board
   as JSON for other agents.
 
+- Private notes are named and their open items counted, but their words are never shown: notes that say PRIVATE or CONFIDENTIAL
+  in their first lines, or whose name or folder says manuscript, memoir, chapter, lyrics, diary, journal, transcript, medical
+  or health. Markdown comments are never shown either.
+- Notes are sorted by the date in their name or first lines, and by the file's own date only when there is none. After
+  the first 40, every older note that still has open work is listed in short.
+- A task ticked in a later note of the same folder is closed in the earlier ones. An empty status file is shown as DO NOT KNOW.
+
 ## Usage accounting
 
 `status_board/usage.py` is also used by `AI-Development-Team/02-VIBE/Development/team_status.py`.

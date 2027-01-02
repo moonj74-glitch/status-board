@@ -50,13 +50,22 @@ def to_html(board: dict) -> str:
             for o in n["open_items"]:
                 parts.append(f"<div class=open>• {e(o)}</div>")
             extra = n.get("open_items_total", len(n["open_items"])) - len(n["open_items"])
-            if extra > 0:
+            if n.get("private") and extra:
+                parts.append(f"<div class=open>• {extra} open item(s), not shown</div>")
+            elif extra > 0:
                 parts.append(f"<div class=open>• …and {extra} more open item(s)</div>")
             parts.append("</div>")
     else:
         parts.append("<p>No notes files found under the given roots.</p>")
     if len(board["notes"]) > 40:
         parts.append(f"<p>…and {len(board['notes']) - 40} more notes files.</p>")
+        older = [n for n in board["notes"][40:] if n.get("open_items_total") or n.get("empty")]
+        if older:  # an old note may hold the one thing that stops everything
+            parts.append("<h3>Older notes with open work</h3>")
+            for n in older:
+                first = f" — <span class=open>{e(n['open_items'][0])}</span>" if n["open_items"] else ""
+                count = f" ({n['open_items_total']} open)" if n.get("open_items_total") else ""
+                parts.append(f"<div><b>{e(n['title'])}</b>{count}{first}<br><small>{e(n['file'])}</small></div>")
     u = board.get("usage")
     if u:
         parts.append(f"<h2>Agent API spend {e(u['month'])}</h2>")
