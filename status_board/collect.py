@@ -27,6 +27,7 @@ OPEN_PAT = re.compile(r"\b(todo|blocked|awaiting jason|needs jason|in progress)\
                       r"|(?-i:\bOPEN\b(?!\s+(?:THE|A|AN|IT|THIS|THAT|YOUR)\b))", re.I)
 DONE_PAT = re.compile(r"^[\s>]*(?:[-+]|\d+[.)])?\s*(?:\[[x✓✔]\]|~~.*~~\s*$)", re.I)  # a ticked box
 UNREAD = "DO NOT KNOW: this folder could not be read"
+OUTSIDE = "DO NOT KNOW: a link to a place outside the folder, not read"
 # A keyword right after a negation ("not open", "no longer blocked", "nothing here is open") is not an open item.
 # It covers a list that ends in "or" ("no open or blocked items"), but not "and": "not blocked and in progress" is open.
 _KEYWORD = r"(open|todo|blocked|awaiting jason|needs jason|in progress)\b"
@@ -40,6 +41,7 @@ EMPTY_OPEN_PAT = re.compile(r"^\s*(?:[-+]|\d+[.)])?\s*" + _KEYWORD + r"\s*[:\-�
 # A note that says it is private, or whose name or folder says it holds private writing, is named on the board and never quoted.
 PRIVATE_NAME = re.compile(r"(?<![a-z])(private|confidential|manuscripts?(?! review)|memoirs?|chapters?|lyrics|diary|diaries|journals?|transcripts?"
                           r"|medical|health(?! page))(?![a-z])", re.I)
+PRIVATE_TITLE = "Private: its words are not shown here"
 PRIVATE_LINE = re.compile(r"^\W*(private|confidential|manuscript|memoir|do not (share|show|quote|copy))\b"
                           r"|\b(private|confidential)\s*[:\-–—]?\s*(do not|not for|manuscript|memoir|notes?)\b", re.I)
 # What a Markdown page does not show its reader, this page does not show either.
@@ -161,8 +163,14 @@ def _once(roots: list, kind: str, sources: list | None):
     """Every file of all folders, and a file that lies in two of them only once. With it, the folder it was found from."""
     seen = set()
     for root in roots:
+        home = os.path.normcase(os.path.realpath(root)).rstrip(os.sep) + os.sep
         for p in _files(root, kind, sources):
             place = os.path.normcase(os.path.realpath(p))
+            if not place.startswith(home):  # only the chosen folders are read, whatever a link in them points at
+                if sources is not None:
+                    sources.append({"kind": kind, "folder": str(p), "state": OUTSIDE,
+                                    "checked_at": dt.datetime.now().astimezone().isoformat(timespec="seconds")})
+                continue
             if place not in seen:
                 seen.add(place)
                 yield Path(root), p
@@ -193,12 +201,18 @@ def collect_notes(roots: list, sources: list | None = None) -> list[dict]:
             for task in finished:
                 done[p.parent, task] = max(written, done.get((p.parent, task), 0))
             if private:
-                title = "Private: its words are not shown here"
+                title = PRIVATE_TITLE
             else:
                 first = next((l.strip("# ").strip() for l in text.splitlines() if l.strip()), "")
                 title = first[:120] + ("…" if len(first) > 120 else "")
             out.append({**row, "title": title, "private": bool(private), "_open": opens_all, "_text": text})
     words = [row.pop("_text", None) for row in out]
+    # A private note stays private in every copy, also where the folder no longer says so.
+    hidden = {text.strip() for text, row in zip(words, out) if row.get("private")}
+    for text, row in zip(words, out):
+        row["_named"] = row.get("private")
+        if text is not None and text.strip() in hidden:
+            row.update(private=True, title=PRIVATE_TITLE)
     for row in out:
         # The same task, ticked in a later note of the same folder, is done.
         still = [l for l in row.pop("_open", []) if done.get((Path(row["file"]).parent, _bare(l)), -1) <= row["written"]]
@@ -208,7 +222,7 @@ def collect_notes(roots: list, sources: list | None = None) -> list[dict]:
     # One note filed in several boxes is one note: shown once, with its other places, unless a copy has other work open.
     notes, first = [], {}
     for text, row in sorted(zip(words, out), key=lambda x: (x[1].get("unreadable", False), x[1].get("written", 0)), reverse=True):
-        key = (text, row.get("private"), tuple(row.pop("_still")))
+        key = (text, row.pop("_named"), tuple(row.pop("_still")))
         if text is not None and key in first:
             first[key].setdefault("copies", []).append(row["file"])
             continue

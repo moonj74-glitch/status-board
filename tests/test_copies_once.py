@@ -32,7 +32,7 @@ def test_hidden_words_stay_hidden_in_a_copy(tmp_path):
     for box in ("plain", "diary"):
         note(tmp_path / box, "NOTES 2026-05-01.md", "# Mixer\nOPEN: fix the meter\n")
     notes = collect_notes([tmp_path])
-    assert sorted(n["private"] for n in notes) == [False, True]
+    assert [n["private"] for n in notes] == [True, True] and "meter" not in to_html(build_board([tmp_path]))
 
 
 def test_two_empty_files_are_both_told(tmp_path):
