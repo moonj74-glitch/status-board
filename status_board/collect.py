@@ -197,14 +197,24 @@ def collect_notes(roots: list, sources: list | None = None) -> list[dict]:
             else:
                 first = next((l.strip("# ").strip() for l in text.splitlines() if l.strip()), "")
                 title = first[:120] + ("…" if len(first) > 120 else "")
-            out.append({**row, "title": title, "private": bool(private), "_open": opens_all})
+            out.append({**row, "title": title, "private": bool(private), "_open": opens_all, "_text": text})
+    words = [row.pop("_text", None) for row in out]
     for row in out:
         # The same task, ticked in a later note of the same folder, is done.
         still = [l for l in row.pop("_open", []) if done.get((Path(row["file"]).parent, _bare(l)), -1) <= row["written"]]
         row["open_items_total"] = len(still)
         row["open_items"] = [] if row.get("private") else still[:5]
-    out.sort(key=lambda r: (r.get("unreadable", False), r.get("written", 0)), reverse=True)
-    return out
+        row["_still"] = still
+    # One note filed in several boxes is one note: shown once, with its other places, unless a copy has other work open.
+    notes, first = [], {}
+    for text, row in sorted(zip(words, out), key=lambda x: (x[1].get("unreadable", False), x[1].get("written", 0)), reverse=True):
+        key = (text, row.get("private"), tuple(row.pop("_still")))
+        if text is not None and key in first:
+            first[key].setdefault("copies", []).append(row["file"])
+            continue
+        first[key] = row
+        notes.append(row)
+    return notes
 
 
 def collect_usage(usage_log) -> dict:

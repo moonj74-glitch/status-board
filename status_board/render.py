@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import html
 import math
+from pathlib import PureWindowsPath  # reads both kinds of slash
 
 
 def _esc(s) -> str:
@@ -43,10 +44,13 @@ def to_html(board: dict) -> str:
             parts.append(f"<tr><td>{'shot lists' if s['kind'] == 'shotlists' else e(s['kind'])}</td><td>{e(s['folder'])}</td>"
                          f"<td>{shown}</td><td>{e(s['checked_at'])}</td></tr>")
         parts.append("</table></div>")
+    def also(n):
+        return "<br>Also in: " + e(", ".join("/".join(PureWindowsPath(c).parts[-3:-1]) for c in n["copies"])) if n.get("copies") else ""
+
     parts.append("<h2>Notes &amp; process state</h2>")
     if board["notes"]:
         for n in board["notes"][:40]:
-            parts.append(f"<div class=card><b>{e(n['title'])}</b><br><small>{e(n['file'])}</small>")
+            parts.append(f"<div class=card><b>{e(n['title'])}</b><br><small>{e(n['file'])}{also(n)}</small>")
             for o in n["open_items"]:
                 parts.append(f"<div class=open>• {e(o)}</div>")
             extra = n.get("open_items_total", len(n["open_items"])) - len(n["open_items"])
@@ -61,11 +65,12 @@ def to_html(board: dict) -> str:
         parts.append(f"<p>…and {len(board['notes']) - 40} more notes files.</p>")
         older = [n for n in board["notes"][40:] if n.get("open_items_total") or n.get("empty")]
         if older:  # an old note may hold the one thing that stops everything
-            parts.append("<h3>Older notes with open work</h3>")
+            parts.append(f"<details><summary><b>Older notes with open work ({len(older)})</b></summary>")
             for n in older:
                 first = f" — <span class=open>{e(n['open_items'][0])}</span>" if n["open_items"] else ""
                 count = f" ({n['open_items_total']} open)" if n.get("open_items_total") else ""
-                parts.append(f"<div><b>{e(n['title'])}</b>{count}{first}<br><small>{e(n['file'])}</small></div>")
+                parts.append(f"<div><b>{e(n['title'])}</b>{count}{first}<br><small>{e(n['file'])}{also(n)}</small></div>")
+            parts.append("</details>")
     u = board.get("usage")
     if u:
         parts.append(f"<h2>Agent API spend {e(u['month'])}</h2>")
